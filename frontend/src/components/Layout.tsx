@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   Download,
   Upload,
+  MessageCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOffline } from '../context/OfflineContext';
@@ -72,6 +73,7 @@ export const MENU_GROUPS = [
     items: [
       { id: 'relatorios', label: 'Relatórios', icon: FileBarChart, managerOnly: true },
       { id: 'configuracoes', label: 'Configurações', icon: Settings, managerOnly: true },
+      { id: 'whatsapp', label: 'WhatsApp Sender', icon: MessageCircle, managerOnly: true },
     ],
   },
 ] as const;
@@ -105,6 +107,7 @@ const PAGE_TITLES: Record<MenuId, string> = {
   concorrencia: 'Pesquisa de Concorrência',
   relatorios: 'Relatórios Gerenciais',
   configuracoes: 'Configurações & Equipe',
+  whatsapp: 'Central de Comunicação WhatsApp',
 };
 
 interface LayoutProps {
