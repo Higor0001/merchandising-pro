@@ -67,7 +67,7 @@ router.post('/connect', async (_req, res, next) => {
     try {
       await evolution('/instance/create', { method: 'POST', body: JSON.stringify({ instanceName: instance(), integration: 'WHATSAPP-BAILEYS', qrcode: true }) });
     } catch (createError) {
-      if (createError.status !== 409) throw createError;
+      if (![403, 409].includes(createError.status)) throw createError;
     }
     const result = await evolution(`/instance/connect/${encodeURIComponent(instance())}`);
     res.json({ connected: false, pairingCode: result.code || null, pairingBase64: result.base64 || result.qrcode?.base64 || null, count: result.count || null });
