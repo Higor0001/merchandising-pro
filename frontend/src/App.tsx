@@ -34,6 +34,7 @@ const AIPage = lazy(() => import('./pages/AIPage').then((m) => ({ default: m.AIP
 const ReportsAndSettingsPage = lazy(() =>
   import('./pages/ReportsAndSettingsPage').then((m) => ({ default: m.ReportsAndSettingsPage }))
 );
+const WhatsAppSenderPage = lazy(() => import('./pages/WhatsAppSenderPage').then((m) => ({ default: m.WhatsAppSenderPage })));
 
 const VALID_PAGES = new Set<string>(MENU_ITEMS.map((m) => m.id));
 
@@ -157,6 +158,8 @@ const AppContent: React.FC = () => {
         ) : (
           <DashboardPage onNavigate={handleNavigate} onOpenStore={handleOpenStore} />
         );
+      case 'whatsapp':
+        return isManager ? <WhatsAppSenderPage /> : <DashboardPage onNavigate={handleNavigate} onOpenStore={handleOpenStore} />;
       default:
         return <DashboardPage onNavigate={handleNavigate} onOpenStore={handleOpenStore} />;
     }
