@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { apiFetch } from '../services/api';
 import { MessageCircle, RefreshCw, Send, ImagePlus, Smartphone, Users, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 
@@ -37,7 +37,7 @@ export const WhatsAppSenderPage: React.FC = () => {
       setNotice({ ok: false, text: e instanceof Error ? e.message : 'Não foi possível carregar os grupos.' });
     }
   };
-  useEffect(() => { if (accessToken.trim()) void loadStatus(); else setStatus(null); }, [accessToken]);
+
 
   const connect = async () => {
     setLoading(true); setNotice(null); setQr('');
@@ -104,6 +104,7 @@ export const WhatsAppSenderPage: React.FC = () => {
         <label htmlFor="whatsapp-access-token" className="block text-sm font-extrabold text-slate-900">Chave de acesso do módulo</label>
         <p className="text-xs text-slate-500">Informe o valor de WHATSAPP_SENDER_TOKEN configurado nas variáveis do backend. A chave fica somente nesta tela e não é salva no navegador.</p>
         <input id="whatsapp-access-token" type="password" autoComplete="off" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} placeholder="Cole o token de acesso" className="w-full rounded-xl border border-slate-200 p-3 text-sm" />
+        <button onClick={() => void loadStatus()} disabled={!accessToken.trim()} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">Validar acesso e consultar conexão</button>
       </section>
 
       <section className="grid md:grid-cols-2 gap-4">
