@@ -1,6 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const rateLimit = require('express-rate-limit');
+const crypto = require('node:crypto');
 const { authenticate, authorize, logAudit } = require('../middleware/auth');
 
 const router = express.Router();
@@ -12,7 +13,18 @@ const upload = multer({
     cb(null, true);
   },
 });
-router.use(authenticate, authorize('admin', 'supervisor'));
+function requireSenderToken(req, res, next) {
+  const expected = process.env.WHATSAPP_SENDER_TOKEN || '';
+  const supplied = String(req.headers['x-whatsapp-sender-token'] || '');
+  if (!expected) return res.status(503).json({ error: 'Configure WHATSAPP_SENDER_TOKEN no backend.' });
+  const a = Buffer.from(expected);
+  const b = Buffer.from(supplied);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Token do módulo WhatsApp inválido.' });
+  }
+  next();
+}
+router.use(requireSenderToken, authenticate, authorize('admin', 'supervisor'));
 
 const instance = () => process.env.EVOLUTION_INSTANCE || 'merchandising-pro';
 function config() {
