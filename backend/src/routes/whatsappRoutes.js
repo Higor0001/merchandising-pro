@@ -93,7 +93,7 @@ router.post('/send', sendLimiter, upload.array('photos', 5), async (req, res, ne
     const photos = req.files || [];
     if (!message && photos.length === 0) return res.status(400).json({ error: 'Escreva uma mensagem ou anexe uma foto.' });
     const results = [];
-    if (message) {
+    if (message && photos.length === 0) {
       results.push(await evolution(`/message/sendText/${encodeURIComponent(instance())}`, {
         method: 'POST', body: JSON.stringify({ number: groupId, text: message }),
       }));
@@ -103,7 +103,7 @@ router.post('/send', sendLimiter, upload.array('photos', 5), async (req, res, ne
         method: 'POST',
         body: JSON.stringify({
           number: groupId, mediatype: 'image', mimetype: photo.mimetype,
-          caption: photos.length === 1 ? message : '', media: photo.buffer.toString('base64'), fileName: photo.originalname,
+          caption: results.length === 0 ? message : '', media: photo.buffer.toString('base64'), fileName: photo.originalname,
         }),
       }));
     }
