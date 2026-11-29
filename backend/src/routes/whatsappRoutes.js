@@ -1,5 +1,6 @@
 const express = require('express');
 const multer = require('multer');
+const rateLimit = require('express-rate-limit');
 const { authenticate, authorize, logAudit } = require('../middleware/auth');
 
 const router = express.Router();
@@ -7,7 +8,8 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024, files: 5 },
   fileFilter(_req, file, cb) {
-    cb(null, ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype));
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) return cb(Object.assign(new Error('Formato de imagem não permitido.'), { status: 400 }));
+    cb(null, true);
   },
 });
 router.use(authenticate, authorize('admin', 'supervisor'));
@@ -50,6 +52,11 @@ router.get('/status', async (_req, res, next) => {
 });
 router.post('/connect', async (_req, res, next) => {
   try {
+    try {
+      await evolution('/instance/create', { method: 'POST', body: JSON.stringify({ instanceName: instance(), integration: 'WHATSAPP-BAILEYS', qrcode: true }) });
+    } catch (createError) {
+      if (createError.status !== 409) throw createError;
+    }
     const result = await evolution(`/instance/connect/${encodeURIComponent(instance())}`);
     res.json({ connected: false, pairingCode: result.code || null, pairingBase64: result.base64 || result.qrcode?.base64 || null, count: result.count || null });
   } catch (err) { next(err); }
@@ -63,7 +70,8 @@ router.get('/groups', async (_req, res, next) => {
     })));
   } catch (err) { next(err); }
 });
-router.post('/send', upload.array('photos', 5), async (req, res, next) => {
+const sendLimiter = rateLimit({ windowMs: 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false, message: { error: 'Aguarde um minuto antes de fazer outro envio.' } });
+router.post('/send', sendLimiter, upload.array('photos', 5), async (req, res, next) => {
   try {
     const { groupId, text } = req.body || {};
     if (!groupId || !/^\d{5,30}-\d{5,30}@g\.us$|^\d{10,30}@g\.us$/.test(groupId)) {
