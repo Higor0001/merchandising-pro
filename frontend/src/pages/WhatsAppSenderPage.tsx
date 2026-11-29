@@ -16,10 +16,12 @@ export const WhatsAppSenderPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [accessToken, setAccessToken] = useState('');
+  const senderHeaders = { 'X-WhatsApp-Sender-Token': accessToken };
 
   const loadStatus = async () => {
     try {
-      const data = await apiFetch<Status>('/whatsapp/status');
+      const data = await apiFetch<Status>('/whatsapp/status', { headers: senderHeaders });
       setStatus(data);
       if (data.state === 'open' || data.state === 'connected') await loadGroups();
     } catch (e) {
@@ -28,19 +30,19 @@ export const WhatsAppSenderPage: React.FC = () => {
   };
   const loadGroups = async () => {
     try {
-      const data = await apiFetch<Group[]>('/whatsapp/groups');
+      const data = await apiFetch<Group[]>('/whatsapp/groups', { headers: senderHeaders });
       setGroups(data);
       if (groupId && !data.some((g) => g.id === groupId)) setGroupId('');
     } catch (e) {
       setNotice({ ok: false, text: e instanceof Error ? e.message : 'Não foi possível carregar os grupos.' });
     }
   };
-  useEffect(() => { void loadStatus(); }, []);
+  useEffect(() => { if (accessToken.trim()) void loadStatus(); else setStatus(null); }, [accessToken]);
 
   const connect = async () => {
     setLoading(true); setNotice(null); setQr('');
     try {
-      const result = await apiFetch<ConnectResult>('/whatsapp/connect', { method: 'POST', body: JSON.stringify({}) });
+      const result = await apiFetch<ConnectResult>('/whatsapp/connect', { method: 'POST', body: JSON.stringify({}), headers: senderHeaders });
       if (result.pairingBase64) setQr(result.pairingBase64.startsWith('data:') ? result.pairingBase64 : `data:image/png;base64,${result.pairingBase64}`);
       setNotice({ ok: true, text: result.pairingCode ? `Código de pareamento: ${result.pairingCode}` : 'Solicitação de conexão enviada. Escaneie o QR Code se ele aparecer.' });
       await loadStatus();
@@ -69,7 +71,7 @@ export const WhatsAppSenderPage: React.FC = () => {
       body.append('groupId', groupId);
       body.append('text', message);
       photos.forEach((photo) => body.append('photos', photo));
-      const result = await apiFetch<{ success: boolean; sent: number; message: string }>('/whatsapp/send', { method: 'POST', body });
+      const result = await apiFetch<{ success: boolean; sent: number; message: string }>('/whatsapp/send', { method: 'POST', body, headers: senderHeaders });
       setNotice({ ok: true, text: `Enviado! ${result.sent} item(ns) encaminhado(s) ao grupo.` });
       setMessage(''); setPhotos([]);
       const input = document.getElementById('whatsapp-photos') as HTMLInputElement | null;
@@ -98,6 +100,12 @@ export const WhatsAppSenderPage: React.FC = () => {
         {notice.ok ? <CheckCircle2 className="w-5 h-5 shrink-0" /> : <AlertCircle className="w-5 h-5 shrink-0" />}<span className="whitespace-pre-wrap">{notice.text}</span>
       </div>}
 
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-2">
+        <label htmlFor="whatsapp-access-token" className="block text-sm font-extrabold text-slate-900">Chave de acesso do módulo</label>
+        <p className="text-xs text-slate-500">Informe o valor de WHATSAPP_SENDER_TOKEN configurado nas variáveis do backend. A chave fica somente nesta tela e não é salva no navegador.</p>
+        <input id="whatsapp-access-token" type="password" autoComplete="off" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} placeholder="Cole o token de acesso" className="w-full rounded-xl border border-slate-200 p-3 text-sm" />
+      </section>
+
       <section className="grid md:grid-cols-2 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
           <div className="flex items-center gap-2"><Smartphone className="w-5 h-5 text-emerald-600" /><h2 className="font-extrabold text-slate-900">Conexão do aparelho</h2></div>
@@ -105,7 +113,7 @@ export const WhatsAppSenderPage: React.FC = () => {
           <div className="text-xs rounded-xl bg-slate-50 p-3 text-slate-600">Estado: <strong>{status?.state || 'consultando...'}</strong></div>
           {qr && <div className="flex justify-center rounded-xl bg-white p-3 border"><img src={qr} alt="QR Code de conexão do WhatsApp" className="w-52 h-52 object-contain" /></div>}
           <div className="flex flex-wrap gap-2">
-            <button onClick={connect} disabled={loading || !status?.configured} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm px-4 py-2.5"><Smartphone className="w-4 h-4" />{loading ? 'Aguarde...' : 'Conectar / gerar QR'}</button>
+            <button onClick={connect} disabled={loading || !status?.configured || !accessToken.trim()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm px-4 py-2.5"><Smartphone className="w-4 h-4" />{loading ? 'Aguarde...' : 'Conectar / gerar QR'}</button>
             <button onClick={() => void loadStatus()} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><RefreshCw className="w-4 h-4" />Atualizar</button>
           </div>
           {!status?.configured && <p className="text-xs text-amber-700">A integração ainda não está configurada no servidor. Adicione as variáveis EVOLUTION_API_URL e EVOLUTION_API_KEY.</p>}
@@ -114,7 +122,7 @@ export const WhatsAppSenderPage: React.FC = () => {
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
           <div className="flex items-center gap-2"><Users className="w-5 h-5 text-blue-600" /><h2 className="font-extrabold text-slate-900">Grupos disponíveis</h2></div>
           <p className="text-sm text-slate-500">Lista de grupos associados à conta conectada.</p>
-          <select value={groupId} onChange={(e) => setGroupId(e.target.value)} disabled={!connected} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800 disabled:bg-slate-50">
+          <select value={groupId} onChange={(e) => setGroupId(e.target.value)} disabled={!connected || !accessToken.trim()} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800 disabled:bg-slate-50">
             <option value="">Selecione um grupo...</option>
             {groups.map((group) => <option key={group.id} value={group.id}>{group.subject}{group.size ? ` · ${group.size} participantes` : ''}</option>)}
           </select>
@@ -135,7 +143,7 @@ export const WhatsAppSenderPage: React.FC = () => {
         {photos.length > 0 && <div className="flex flex-wrap gap-2">{photos.map((file) => <span key={file.name + file.size} className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">{file.name}</span>)}</div>}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-100 pt-4">
           <p className="text-xs text-slate-400">Use somente para comunicação legítima com participantes do grupo.</p>
-          <button onClick={send} disabled={!connected || !groupId || (!message.trim() && photos.length === 0) || sending} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/15">
+          <button onClick={send} disabled={!accessToken.trim() || !connected || !groupId || (!message.trim() && photos.length === 0) || sending} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/15">
             {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}{sending ? 'Enviando...' : 'Revisar e enviar'}
           </button>
         </div>
