@@ -15,6 +15,7 @@ const storesRoutes = require('./routes/storesRoutes');
 const visitWorkflowRoutes = require('./routes/visitWorkflowRoutes');
 const merchandisingRoutes = require('./routes/merchandisingRoutes');
 const commercialRoutes = require('./routes/commercialRoutes');
+const whatsappRoutes = require('./routes/whatsappRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -122,6 +123,7 @@ app.use('/api', visitWorkflowRoutes);
 app.use('/api', storesRoutes);
 app.use('/api', merchandisingRoutes);
 app.use('/api', commercialRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 // Serve frontend build locally when not running on Vercel Services
 const distDir = path.join(__dirname, '..', '..', 'frontend', 'dist');
