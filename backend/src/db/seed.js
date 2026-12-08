@@ -42,9 +42,9 @@ function resolveInitialSeedPassword() {
   if (envPass) return envPass;
   const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
   if (isProd) {
-    const generated = crypto.randomBytes(12).toString('base64url');
-    console.warn(`[SEED] SEED_DEFAULT_PASSWORD ausente em produção. Senha inicial gerada para contas seed: ${generated}`);
-    return generated;
+    throw new Error(
+      'SEED_DEFAULT_PASSWORD é obrigatória para criar as contas iniciais em produção. Configure a variável e tente novamente.'
+    );
   }
   return '123456';
 }
