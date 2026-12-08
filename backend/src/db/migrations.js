@@ -93,57 +93,69 @@ async function runIncrementalMigrations() {
       );
     }
 
-    // 3. Substituir catálogo antigo pelos itens limpos da planilha SI5 (executado uma única vez)
+    // 3. Importação compatível do catálogo SI5 sem apagar produtos existentes.
+    // IDs existentes são preservados para manter vínculos com visitas, estoque e histórico.
     const alreadyReplaced = doneSet.has('migration_pepsico_si5_clean_v1');
     if (!alreadyReplaced) {
       const pepsicoCatalog = getPepsicoCatalog();
       if (Array.isArray(pepsicoCatalog) && pepsicoCatalog.length > 0) {
-      const productsCol = await col('products');
-      const brandsCol = await col('brands');
+        const productsCol = await col('products');
+        const brandsCol = await col('brands');
+        const existingProducts = await productsCol
+          .find({}, { projection: { _id: 0, id: 1, ean: 1 } })
+          .toArray();
+        const existingEans = new Set(existingProducts.map((p) => String(p.ean || '').trim()).filter(Boolean));
+        const existingBrands = await brandsCol.find({}).toArray();
+        const brandByLower = new Map(
+          existingBrands.map((b) => [String(b.name || '').trim().toLowerCase(), b.id])
+        );
+        const createdAt = nowStr();
+        const docs = [];
+        const seenEans = new Set();
 
-      await productsCol.deleteMany({});
+        for (const item of pepsicoCatalog) {
+          const ean = String(item.ean || '').trim();
+          if (!ean || ean === 'A CONFERIR' || existingEans.has(ean) || seenEans.has(ean)) continue;
+          seenEans.add(ean);
 
-      const existingBrands = await brandsCol.find({}).toArray();
-      const brandByLower = new Map(existingBrands.map((b) => [String(b.name || '').trim().toLowerCase(), b.id]));
-      const createdAt = nowStr();
-      const docs = [];
+          const brandName = String(item.brand || 'PepsiCo').trim();
+          const brandKey = brandName.toLowerCase();
+          let brandId = brandByLower.get(brandKey);
+          if (!brandId) {
+            brandId = await nextId('brands');
+            await brandsCol.insertOne({ id: brandId, name: brandName, is_own: 1, color: '#1d4ed8' });
+            brandByLower.set(brandKey, brandId);
+          }
 
-      for (const item of pepsicoCatalog) {
-        const brandName = String(item.brand || 'PepsiCo').trim();
-        const bKey = brandName.toLowerCase();
-        let brandId = brandByLower.get(bKey);
-        if (!brandId) {
-          brandId = await nextId('brands');
-          await brandsCol.insertOne({ id: brandId, name: brandName, is_own: 1, color: '#1d4ed8' });
-          brandByLower.set(bKey, brandId);
+          docs.push({
+            id: await nextId('products'),
+            sku: `SI5-${ean}`,
+            ean,
+            name: item.name,
+            brand_id: brandId,
+            category: item.category || 'MERCEARIA',
+            unit: item.unit || 'UN',
+            weight: item.weight || '',
+            system_price: Number(item.system_price || 0),
+            ncm: item.ncm || '',
+            cest_codigo: item.cest_codigo || '',
+            image_url: item.image_url || '',
+            min_stock: 10,
+            ideal_facings: 4,
+            source: 'si5',
+            active: 1,
+            created_at: createdAt,
+          });
         }
 
-        const id = await nextId('products');
-        docs.push({
-          id,
-          sku: `SI5-${item.ean}`,
-          ean: item.ean,
-          name: item.name,
-          brand_id: brandId,
-          category: item.category || 'MERCEARIA',
-          unit: item.unit || 'UN',
-          weight: item.weight || '',
-          system_price: Number(item.system_price || 0),
-          ncm: item.ncm || '',
-          cest_codigo: item.cest_codigo || '',
-          image_url: item.image_url || '',
-          min_stock: 10,
-          ideal_facings: 4,
-          source: 'si5',
-          active: 1,
-          created_at: createdAt,
-        });
-      }
-
-      if (docs.length > 0) {
-        await productsCol.insertMany(docs);
-      }
-      await countersCol.insertOne({ _id: 'migration_pepsico_si5_clean_v1', seq: docs.length, migrated_at: createdAt });
+        if (docs.length > 0) {
+          await productsCol.insertMany(docs, { ordered: false });
+        }
+        await countersCol.updateOne(
+          { _id: 'migration_pepsico_si5_clean_v1' },
+          { $set: { seq: docs.length, migrated_at: createdAt } },
+          { upsert: true }
+        );
       }
     }
 
