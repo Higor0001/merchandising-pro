@@ -63,7 +63,14 @@ async function saveFileToGridFS(file) {
   if (!file || !file.path) return '';
 
   // Confirma o formato pelos bytes reais, não apenas pela extensão ou pelo MIME enviado pelo cliente.
-  const metadata = await sharp(file.path, { failOn: 'error' }).metadata();
+  let metadata;
+  try {
+    metadata = await sharp(file.path, { failOn: 'error' }).metadata();
+  } catch {
+    const err = new Error('O conteúdo enviado não é uma imagem JPG, PNG ou WebP válida.');
+    err.statusCode = 400;
+    throw err;
+  }
   if (!['jpeg', 'png', 'webp'].includes(metadata.format)) {
     const err = new Error('O conteúdo enviado não é uma imagem JPG, PNG ou WebP válida.');
     err.statusCode = 400;
