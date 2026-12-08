@@ -1,4 +1,3 @@
-const crypto = require('node:crypto');
 const { col, nextId, nowStr, hashPasswordAsync } = require('./database');
 const { isSi5Configured, syncSi5Catalog } = require('../services/si5Service');
 
