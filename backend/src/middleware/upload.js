@@ -1,6 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const multer = require('multer');
+const sharp = require('sharp');
 const { v2: cloudinary } = require('cloudinary');
 const { getGridFSBucket } = require('../db/database');
 
@@ -61,7 +62,15 @@ const upload = multer({
 async function saveFileToGridFS(file) {
   if (!file || !file.path) return '';
 
-  // 1. Prioridade: Cloudinary (CDN permanente) se configurado
+  // Confirma o formato pelos bytes reais, não apenas pela extensão ou pelo MIME enviado pelo cliente.
+  const metadata = await sharp(file.path, { failOn: 'error' }).metadata();
+  if (!['jpeg', 'png', 'webp'].includes(metadata.format)) {
+    const err = new Error('O conteúdo enviado não é uma imagem JPG, PNG ou WebP válida.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 1. Prioridade: Cloudinary (CDN permanente) se configurado.
   if (isCloudinaryConfigured()) {
     try {
       const res = await cloudinary.uploader.upload(file.path, {
@@ -69,25 +78,32 @@ async function saveFileToGridFS(file) {
         resource_type: 'image',
       });
       if (res?.secure_url) return res.secure_url;
+      throw new Error('Cloudinary não retornou uma URL segura.');
     } catch (err) {
-      console.error('Cloudinary upload error (usando GridFS como fallback):', err.message);
+      console.error('Cloudinary upload error (tentando GridFS):', err.message);
     }
   }
 
-  // 2. Fallback: MongoDB GridFS
+  // 2. Fallback: MongoDB GridFS. Só retorna a URL depois de confirmar a gravação.
   try {
     const bucket = await getGridFSBucket();
     await new Promise((resolve, reject) => {
       const readStream = fs.createReadStream(file.path);
       const uploadStream = bucket.openUploadStream(file.filename, {
-        contentType: file.mimetype || 'image/jpeg',
+        contentType: `image/${metadata.format}`,
       });
-      readStream.pipe(uploadStream).on('finish', resolve).on('error', reject);
+      readStream.once('error', reject);
+      uploadStream.once('error', reject);
+      uploadStream.once('finish', resolve);
+      readStream.pipe(uploadStream);
     });
+    return `/uploads/${file.filename}`;
   } catch (err) {
     console.error('GridFS upload error:', err.message);
+    const persistError = new Error('Não foi possível salvar a imagem. Tente novamente.');
+    persistError.statusCode = 503;
+    throw persistError;
   }
-  return `/uploads/${file.filename}`;
 }
 
 /**
