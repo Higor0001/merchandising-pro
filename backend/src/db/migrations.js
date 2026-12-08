@@ -106,6 +106,16 @@ async function runIncrementalMigrations() {
           .toArray();
         const existingEans = new Set(existingProducts.map((p) => String(p.ean || '').trim()).filter(Boolean));
         const existingBrands = await brandsCol.find({}).toArray();
+
+        // Sincroniza os contadores com os maiores IDs atuais antes de gerar novos IDs.
+        // Isso evita colisões em bancos antigos cujo contador esteja defasado.
+        const maxProductId = existingProducts.reduce((max, product) => Math.max(max, Number(product.id || 0)), 0);
+        const maxBrandId = existingBrands.reduce((max, brand) => Math.max(max, Number(brand.id || 0)), 0);
+        await Promise.all([
+          countersCol.updateOne({ _id: 'products' }, { $max: { seq: maxProductId } }, { upsert: true }),
+          countersCol.updateOne({ _id: 'brands' }, { $max: { seq: maxBrandId } }, { upsert: true }),
+        ]);
+
         const brandByLower = new Map(
           existingBrands.map((b) => [String(b.name || '').trim().toLowerCase(), b.id])
         );
