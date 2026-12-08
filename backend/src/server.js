@@ -37,12 +37,16 @@ const allowedOrigins = (process.env.CORS_ORIGINS || '')
 app.use(
   cors({
     origin(origin, callback) {
-      // Permite requisições same-origin, curl/mobile sem Origin ou lista configurada
-      if (!origin || allowedOrigins.length === 0) return callback(null, true);
-      if (allowedOrigins.includes(origin) || (!IS_PROD && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
+      // Requisições sem Origin (curl/mobile/server-to-server) não dependem de CORS.
+      if (!origin) return callback(null, true);
+      if (
+        allowedOrigins.includes(origin) ||
+        (!IS_PROD && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))
+      ) {
         return callback(null, true);
       }
-      return callback(new Error('Origem não autorizada pelo CORS.'));
+      // Sem cabeçalho CORS para origens não autorizadas; chamadas same-origin continuam funcionando.
+      return callback(null, false);
     },
   })
 );

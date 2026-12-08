@@ -63,7 +63,7 @@ const PageSkeleton: React.FC = () => (
 );
 
 const AppContent: React.FC = () => {
-  const { user, loginDisabled } = useAuth();
+  const { user } = useAuth();
   const initial = parseHashRoute();
   const [page, setPage] = useState<MenuId>(initial.page);
   const [selectedStoreId, setSelectedStoreId] = useState<number | null>(initial.storeId);
@@ -78,9 +78,9 @@ const AppContent: React.FC = () => {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  if (!user && !loginDisabled) return <LoginPage />;
+  if (!user) return <LoginPage />;
 
-  const isManager = !user || user.role === 'admin' || user.role === 'supervisor';
+  const isManager = user.role === 'admin' || user.role === 'supervisor';
 
   const handleNavigate = (nextPage: MenuId) => {
     setSelectedStoreId(null);
