@@ -1,22 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { Barcode, Search, Package, RefreshCw } from 'lucide-react';
+import { Barcode, Search, Package } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import {
-  searchOrResolveSi5WithDeviceCache,
+  findProductByEanInCatalog,
   type CachedProduct,
 } from '../services/productCatalogCache';
 
-interface ProductSelectorWithSi5Props {
+interface ProductSelectorProps {
   products: CachedProduct[];
   value: string;
   onChange: (productId: string) => void;
-  onCatalogUpdated: (products: CachedProduct[]) => void;
+  onCatalogUpdated?: (products: CachedProduct[]) => void;
   onNotify?: (type: 'ok' | 'err', msg: string) => void;
   allowEmpty?: boolean;
   emptyLabel?: string;
 }
 
-export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
+export const ProductSelector: React.FC<ProductSelectorProps> = ({
   products,
   value,
   onChange,
@@ -26,11 +26,8 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
   emptyLabel = 'Selecione um produto (Opcional)',
 }) => {
   const [localFilter, setLocalFilter] = useState('');
-  const [si5Query, setSi5Query] = useState('');
-  const [searching, setSearching] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  // Pesquisa 100% local nos produtos salvos no banco/dispositivo (0 solicitações à SI5)
   const filteredProducts = useMemo(() => {
     const q = localFilter.trim().toLowerCase();
     if (!q) return products;
@@ -47,29 +44,20 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
 
   const selectedProduct = products.find((p) => String(p.id) === String(value));
 
-  // Só solicita à API SI5 quando o usuário clicar explicitamente em Buscar SI5 ou ler um EAN inexistente localmente
-  const runSi5Lookup = async (query: string) => {
-    const q = query.trim();
+  const handleBarcodeDetected = async (ean: string) => {
+    const q = ean.trim();
     if (!q) return;
-    setSearching(true);
     try {
-      const { matched, allProducts, fromCache } = await searchOrResolveSi5WithDeviceCache(q, products);
-      onCatalogUpdated(allProducts);
-      if (matched.length > 0) {
-        onChange(String(matched[0].id));
-        onNotify?.(
-          'ok',
-          fromCache
-            ? `Produto carregado do cache local (0 tokens SI5 gastos): ${matched[0].name}`
-            : `${matched.length} produto(s) salvo(s) da SI5 no banco e dispositivo: ${matched[0].name}`
-        );
+      const { product, allProducts } = await findProductByEanInCatalog(q, products);
+      onCatalogUpdated?.(allProducts);
+      if (product) {
+        onChange(String(product.id));
+        onNotify?.('ok', `Produto identificado: ${product.name}`);
       } else {
-        onNotify?.('err', `Nenhum produto encontrado na SI5 para "${q}".`);
+        onNotify?.('err', `Produto com EAN ${q} não encontrado no catálogo.`);
       }
     } catch (err: any) {
-      onNotify?.('err', err.message || 'Erro ao consultar catálogo SI5.');
-    } finally {
-      setSearching(false);
+      onNotify?.('err', err.message || 'Erro ao buscar EAN no catálogo.');
     }
   };
 
@@ -83,7 +71,7 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
             type="text"
             value={localFilter}
             onChange={(e) => setLocalFilter(e.target.value)}
-            placeholder={`Pesquisar entre ${products.length} produtos salvos (nome, gramatura, EAN, marca)...`}
+            placeholder={`Pesquisar entre ${products.length} produtos cadastrados (nome, gramatura, EAN, marca)...`}
             className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -106,8 +94,8 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
         {filteredProducts.length === 0 && !allowEmpty && (
           <option value="">
             {products.length === 0
-              ? 'Catálogo vazio — faça a puxada completa da SI5'
-              : `Nenhum produto local para "${localFilter}"`}
+              ? 'Catálogo vazio — atualize o catálogo em Configurações'
+              : `Nenhum produto encontrado para "${localFilter}"`}
           </option>
         )}
         {filteredProducts.map((p) => (
@@ -119,33 +107,7 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
         ))}
       </select>
 
-      {/* 3. Solicitação Sob Demanda à API SI5 (apenas quando solicitado) */}
-      <div className="flex gap-1.5">
-        <input
-          type="text"
-          value={si5Query}
-          onChange={(e) => setSi5Query(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              runSi5Lookup(si5Query);
-            }
-          }}
-          placeholder="Não encontrou? Consultar na API SI5 por nome ou EAN..."
-          className="flex-1 px-3 py-1.5 border border-teal-300 bg-teal-50/40 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
-        />
-        <button
-          type="button"
-          disabled={searching || !si5Query.trim()}
-          onClick={() => runSi5Lookup(si5Query)}
-          className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1 shrink-0"
-        >
-          {searching ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-          Solicitar à SI5
-        </button>
-      </div>
-
-      {/* 4. Ficha Completa do Produto Selecionado */}
+      {/* 3. Ficha Completa do Produto Selecionado */}
       {selectedProduct && (
         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3 text-xs">
           {selectedProduct.image_url ? (
@@ -172,13 +134,12 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
               {selectedProduct.category && <span>Cat: {selectedProduct.category}</span>}
               {selectedProduct.unit && <span>Emb: {selectedProduct.unit}</span>}
             </div>
-            {(selectedProduct.ncm || selectedProduct.cest_codigo || (selectedProduct.system_price ?? 0) > 0) && (
+            {(selectedProduct.store_code || (selectedProduct.system_price ?? 0) > 0) && (
               <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-3">
+                {selectedProduct.store_code && <span>Cód. Loja: <b>{selectedProduct.store_code}</b></span>}
                 {(selectedProduct.system_price ?? 0) > 0 && (
                   <span>Preço ref.: <b>R$ {Number(selectedProduct.system_price).toFixed(2)}</b></span>
                 )}
-                {selectedProduct.ncm && <span>NCM: {selectedProduct.ncm}</span>}
-                {selectedProduct.cest_codigo && <span>CEST: {selectedProduct.cest_codigo}</span>}
               </div>
             )}
           </div>
@@ -188,7 +149,7 @@ export const ProductSelectorWithSi5: React.FC<ProductSelectorWithSi5Props> = ({
       <BarcodeScannerModal
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onDetected={(ean) => runSi5Lookup(ean)}
+        onDetected={handleBarcodeDetected}
       />
     </div>
   );

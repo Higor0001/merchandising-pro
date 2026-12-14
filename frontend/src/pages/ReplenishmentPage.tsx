@@ -5,10 +5,10 @@ import { exportToPDF } from '../services/exportUtils';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
-import { ProductSelectorWithSi5 } from '../components/ProductSelectorWithSi5';
+import { ProductSelector } from '../components/ProductSelector';
 import {
+  findProductByEanInCatalog,
   loadProductsWithDeviceCache,
-  searchOrResolveSi5WithDeviceCache,
   type CachedProduct,
 } from '../services/productCatalogCache';
 
@@ -19,7 +19,6 @@ export const ReplenishmentPage: React.FC = () => {
   const [stores, setStores] = useState<any[]>([]);
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [searchingSi5Quick, setSearchingSi5Quick] = useState(false);
 
   // Quick multi-select checklist for Telegram text / PDF
   const [quickStoreId, setQuickStoreId] = useState('');
@@ -144,33 +143,17 @@ export const ReplenishmentPage: React.FC = () => {
 
   const handleBarcode = async (ean: string) => {
     try {
-      const { matched, allProducts } = await searchOrResolveSi5WithDeviceCache(ean, products);
+      const { product, allProducts } = await findProductByEanInCatalog(ean, products);
       setProducts(allProducts);
-      if (matched.length > 0) {
-        setForm((f) => ({ ...f, product_id: String(matched[0].id) }));
-        if (!selectedIds.includes(matched[0].id)) setSelectedIds((prev) => [...prev, matched[0].id]);
-        toast('ok', `Produto identificado: ${matched[0].name}`);
+      if (product) {
+        setForm((f) => ({ ...f, product_id: String(product.id) }));
+        if (!selectedIds.includes(product.id)) setSelectedIds((prev) => [...prev, product.id]);
+        toast('ok', `Produto identificado: ${product.name}`);
       } else {
-        toast('err', `Produto com EAN ${ean} não encontrado na SI5.`);
+        toast('err', `Produto com EAN ${ean} não encontrado no catálogo.`);
       }
     } catch (err: any) {
-      toast('err', err.message || `Produto com EAN ${ean} não encontrado na SI5.`);
-    }
-  };
-
-  const handleQuickSi5Search = async () => {
-    const q = quickSearch.trim();
-    if (!q) return;
-    setSearchingSi5Quick(true);
-    try {
-      const { matched, allProducts } = await searchOrResolveSi5WithDeviceCache(q, products);
-      setProducts(allProducts);
-      if (matched.length === 0) toast('info', `Nenhum produto encontrado na SI5 para "${q}".`);
-      else toast('ok', `${matched.length} produto(s) carregado(s) da SI5.`);
-    } catch (err: any) {
-      toast('err', err.message || 'Erro ao consultar SI5.');
-    } finally {
-      setSearchingSi5Quick(false);
+      toast('err', err.message || `Produto com EAN ${ean} não encontrado no catálogo.`);
     }
   };
 
@@ -227,24 +210,14 @@ export const ReplenishmentPage: React.FC = () => {
               'Produtos Sem Preço',
             ].map((st) => <option key={st}>{st}</option>)}
           </select>
-          <div className="flex gap-1.5">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                placeholder="Filtrar local ou buscar na SI5..."
-                value={quickSearch}
-                onChange={(e) => setQuickSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 border rounded-xl text-sm"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={searchingSi5Quick || !quickSearch.trim()}
-              onClick={handleQuickSi5Search}
-              className="px-3 py-2 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shrink-0"
-            >
-              {searchingSi5Quick ? '...' : 'SI5'}
-            </button>
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              placeholder="Filtrar por produto, marca, categoria ou EAN..."
+              value={quickSearch}
+              onChange={(e) => setQuickSearch(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 border rounded-xl text-sm"
+            />
           </div>
         </div>
 
@@ -342,7 +315,7 @@ export const ReplenishmentPage: React.FC = () => {
             {['Abastecido', 'Ruptura', 'Baixo Estoque', 'Indisponível'].map((st) => <option key={st}>{st}</option>)}
           </select>
         </div>
-        <ProductSelectorWithSi5
+        <ProductSelector
           products={products}
           value={form.product_id}
           onChange={(pid) => setForm({ ...form, product_id: pid })}

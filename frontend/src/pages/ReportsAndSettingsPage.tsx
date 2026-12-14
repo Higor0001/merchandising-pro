@@ -1,8 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, FileSpreadsheet, Users, Shield, Package, Tags, Search, Download } from 'lucide-react';
+import { FileText, FileSpreadsheet, Users, Shield, Package, Tags, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { exportToExcel, exportToPDF } from '../services/exportUtils';
-import { clearAllSearchAndCatalogCache, pullPepsicoFromOpenFoodFacts, syncFullCatalogFromSi5 } from '../services/productCatalogCache';
+import {
+  clearAllSearchAndCatalogCache,
+  loadProductsWithDeviceCache,
+  pullPepsicoFromOpenFoodFacts,
+} from '../services/productCatalogCache';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -37,12 +41,8 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
   const [newProd, setNewProd] = useState({ sku: '', ean: '', name: '', weight: '', brand_id: '', category: 'SNACKS & SALGADINHOS', system_price: '' });
   const [newUser, setNewUser] = useState({ name: '', email: '', password: '', role: 'promotor', region: 'Centro' });
 
-  // SI5 Global API state
-  const [si5Query, setSi5Query] = useState('');
-  const [si5Results, setSi5Results] = useState<any[]>([]);
-  const [si5Loading, setSi5Loading] = useState(false);
-  const [si5Error, setSi5Error] = useState('');
-  const [targetProductId, setTargetProductId] = useState('');
+  const [catalogActionLoading, setCatalogActionLoading] = useState(false);
+  const [catalogActionError, setCatalogActionError] = useState('');
 
   const loadConfig = async () => {
     try {
@@ -186,165 +186,72 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
         <p className="text-sm text-slate-500">Controle de marcas, produtos (EAN), usuários, perfis de acesso e histórico de alterações</p>
       </div>
 
-      {/* SI5 Global API Integration */}
-      <div className="bg-white p-5 rounded-2xl border border-teal-200 space-y-4">
+      {/* Gestão do Catálogo Oficial no Banco */}
+      <div className="bg-white p-5 rounded-2xl border border-blue-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="font-bold text-sm text-teal-900 flex items-center gap-2">
-              <Search className="w-4 h-4 text-teal-600" /> Catálogo Oficial via API SI5 Global
+            <div className="font-bold text-sm text-slate-900 flex items-center gap-2">
+              <RefreshCw className="w-4 h-4 text-blue-600" /> Catálogo Oficial no Banco de Dados ({products.length} ativos)
             </div>
-            <p className="text-xs text-slate-500">Todos os produtos do catálogo são sincronizados e consultados a partir da API SI5 Global</p>
+            <p className="text-xs text-slate-500">Os produtos são carregados diretamente do banco de dados da aplicação e cacheados no dispositivo para uso offline.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => {
                 clearAllSearchAndCatalogCache();
-                setSi5Query('');
-                setSi5Results([]);
-                setSi5Error('');
-                toast('ok', 'Todas as pesquisas realizadas e o cache local foram limpos!');
+                setCatalogActionError('');
+                toast('ok', 'Cache local do catálogo limpo com sucesso!');
                 void loadConfig();
               }}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
             >
-              Limpar Pesquisas
+              Limpar Cache Local
             </button>
             <button
               type="button"
-              disabled={si5Loading}
+              disabled={catalogActionLoading}
               onClick={async () => {
-                setSi5Loading(true);
-                setSi5Error('');
+                setCatalogActionLoading(true);
+                setCatalogActionError('');
+                try {
+                  const list = await loadProductsWithDeviceCache(true);
+                  setProducts(list);
+                  toast('ok', `Catálogo atualizado do banco de dados (${list.length} produtos ativos).`);
+                } catch (err: any) {
+                  setCatalogActionError(err.message || 'Erro ao atualizar catálogo do banco.');
+                } finally {
+                  setCatalogActionLoading(false);
+                }
+              }}
+              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
+            >
+              {catalogActionLoading ? 'Atualizando...' : 'Atualizar Catálogo do Banco'}
+            </button>
+            <button
+              type="button"
+              disabled={catalogActionLoading}
+              onClick={async () => {
+                setCatalogActionLoading(true);
+                setCatalogActionError('');
                 try {
                   const res = await pullPepsicoFromOpenFoodFacts();
                   toast('ok', `Catálogo PepsiCo importado via Open Food Facts! ${res.products.length} produtos (${res.inserted} novos, ${res.updated} atualizados).`);
                   void loadConfig();
                 } catch (err: any) {
-                  setSi5Error(err.message || 'Erro ao importar catálogo PepsiCo.');
+                  setCatalogActionError(err.message || 'Erro ao importar catálogo PepsiCo.');
                 } finally {
-                  setSi5Loading(false);
+                  setCatalogActionLoading(false);
                 }
               }}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
             >
-              {si5Loading ? 'Importando...' : 'Importar PepsiCo (Open Food Facts - Grátis)'}
-            </button>
-            <button
-              type="button"
-              disabled={si5Loading}
-              onClick={async () => {
-                setSi5Loading(true);
-                setSi5Error('');
-                try {
-                  const res = await syncFullCatalogFromSi5(si5Query.trim());
-                  toast('ok', `Puxada SI5 concluída (${res.pages_fetched} pág)! ${res.products.length} produtos (${res.inserted} novos, ${res.updated} atualizados).`);
-                  void loadConfig();
-                } catch (err: any) {
-                  setSi5Error(err.message || 'Erro ao sincronizar catálogo SI5.');
-                } finally {
-                  setSi5Loading(false);
-                }
-              }}
-              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold disabled:opacity-60"
-            >
-              {si5Loading ? 'Puxando catálogo completo...' : 'Puxar Catálogo Completo SI5'}
+              {catalogActionLoading ? 'Importando...' : 'Importar PepsiCo (Open Food Facts)'}
             </button>
           </div>
         </div>
 
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setSi5Loading(true);
-            setSi5Error('');
-            try {
-              const q = si5Query.trim();
-              if (/^\d{8,14}$/.test(q)) {
-                const item = await apiFetch<any>(`/si5/barcode/${q}`);
-                setSi5Results(item?.data ? [item.data] : item ? [item] : []);
-              } else {
-                const res = await apiFetch<any>(`/si5/search?q=${encodeURIComponent(q)}&per_page=10`);
-                setSi5Results(res.data || []);
-              }
-            } catch (err: any) {
-              setSi5Error(err.message || 'Erro ao consultar SI5 Global');
-              setSi5Results([]);
-            } finally {
-              setSi5Loading(false);
-            }
-          }}
-          className="flex flex-wrap gap-2"
-        >
-          <input
-            placeholder="Digite o código EAN/GTIN ou nome (ex: Doritos, Pepsi, 789...)"
-            value={si5Query}
-            onChange={(e) => setSi5Query(e.target.value)}
-            className="flex-1 min-w-[220px] px-3 py-2 border rounded-xl text-xs"
-          />
-          <select
-            value={targetProductId}
-            onChange={(e) => setTargetProductId(e.target.value)}
-            className="px-3 py-2 border rounded-xl text-xs max-w-[240px]"
-          >
-            <option value="">Importar como novo produto</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>Vincular EAN em: {p.name}</option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            disabled={si5Loading}
-            className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold disabled:opacity-60"
-          >
-            {si5Loading ? 'Consultando...' : 'Buscar na SI5'}
-          </button>
-        </form>
-
-        {si5Error && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-medium">{si5Error}</div>}
-
-        {si5Results.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto">
-            {si5Results.map((item, idx) => (
-              <div key={item.codbar || idx} className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center gap-3">
-                {item.imagem_url && (
-                  <img src={item.imagem_url} alt={item.produto} className="w-14 h-14 object-contain rounded-lg bg-white border p-1 shrink-0" />
-                )}
-                <div className="flex-1 min-w-0 text-xs space-y-0.5">
-                  <div className="font-bold text-slate-900 truncate">{item.produto}</div>
-                  <div className="text-slate-600">EAN: <b>{item.codbar}</b> • Marca: {item.marca || '-'}</div>
-                  <div className="text-slate-500">NCM: {item.ncm || '-'} • CEST: {item.cest_codigo || '-'}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await apiFetch('/si5/import', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          codbar: item.codbar,
-                          produto: item.produto,
-                          marca: item.marca,
-                          categoria: item.categoria,
-                          embalagem: item.embalagem,
-                          preco_medio: item.preco_medio,
-                          target_product_id: targetProductId ? Number(targetProductId) : null,
-                        }),
-                      });
-                      toast('ok', targetProductId ? 'EAN vinculado com sucesso!' : 'Produto importado para o catálogo!');
-                      void loadConfig();
-                    } catch (err: any) {
-                      toast('err', err.message || 'Erro ao importar produto.');
-                    }
-                  }}
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" /> {targetProductId ? 'Vincular' : 'Importar'}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        {catalogActionError && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-medium">{catalogActionError}</div>}
       </div>
 
       {/* Brands & Products */}

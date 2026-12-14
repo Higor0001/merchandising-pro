@@ -52,7 +52,7 @@ async function fetchOpenFoodFactsByBrand(slug) {
 
 /**
  * Importa gratuitamente o catálogo PepsiCo a partir do Open Food Facts (Brasil / Global)
- * e salva todos os produtos no MongoDB sem gastar tokens da SI5.
+ * e salva os produtos no MongoDB preservando os nomes oficiais da nota.
  */
 async function pullPepsicoFromOpenFoodFacts() {
   const productsCol = await col('products');
@@ -100,7 +100,7 @@ async function pullPepsicoFromOpenFoodFacts() {
           { id: existing.id },
           {
             $set: {
-              name: existing.source === 'si5' ? existing.name : name,
+              name: ['nota_perim_lj102', 'cda_distribuidora'].includes(existing.source) ? existing.name : name,
               brand_id: existing.brand_id ?? brandId,
               category: existing.category || category,
               unit: existing.unit || unit,

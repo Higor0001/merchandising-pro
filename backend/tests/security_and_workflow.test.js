@@ -220,9 +220,19 @@ test('telegramService.buildTelegramPhotoCaption gera legenda padronizada e organ
   assert.ok(caption.length <= 1020);
 });
 
-test('Catálogo PepsiCo tem todos os nomes de produtos padronizados em CAIXA ALTA', () => {
-  const catalog = require('../src/db/pepsico_catalog_si5.json');
-  assert.ok(Array.isArray(catalog) && catalog.length > 0);
+test('Catálogo PepsiCo oficial (nota + CDA) tem 100 produtos únicos, EAN-13 válidos e nomes em CAIXA ALTA', () => {
+  const catalog = require('../src/db/pepsico_catalog.json');
+  assert.ok(Array.isArray(catalog) && catalog.length === 100);
   const nonUpper = catalog.filter((item) => item.name !== String(item.name || '').toLocaleUpperCase('pt-BR'));
   assert.equal(nonUpper.length, 0);
+  const eans = catalog.map((item) => String(item.ean || '').trim());
+  assert.equal(new Set(eans).size, 100);
+  for (const ean of eans) {
+    assert.match(ean, /^\d{13}$/);
+    const sum = ean
+      .slice(0, 12)
+      .split('')
+      .reduce((acc, digit, idx) => acc + Number(digit) * (idx % 2 === 0 ? 1 : 3), 0);
+    assert.equal((10 - (sum % 10)) % 10, Number(ean[12]), `EAN-13 inválido: ${ean}`);
+  }
 });

@@ -1,5 +1,4 @@
 const { col, nextId, nowStr, hashPasswordAsync } = require('./database');
-const { isSi5Configured, syncSi5Catalog } = require('../services/si5Service');
 
 const DEFAULT_CHECKLIST_ITEMS = [
   { key: 'loja_visitada', label: 'Loja visitada (Check-in realizado)' },
@@ -107,14 +106,6 @@ async function seedIfEmpty() {
       brandDocs.push({ id, name, is_own: 1, color: '#1d4ed8' });
     }
     await brandsCol.insertMany(brandDocs);
-
-    if (isSi5Configured()) {
-      try {
-        await syncSi5Catalog({ q: '', pages: 1, per_page: 50 });
-      } catch (err) {
-        console.warn('Aviso ao sincronizar catálogo inicial da SI5:', err.message);
-      }
-    }
   })().catch((err) => {
     seedPromise = null;
     throw err;

@@ -3,7 +3,7 @@ import { Tag, TrendingUp } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { useToast } from '../context/ToastContext';
 import { PhotoInput } from '../components/PhotoInput';
-import { ProductSelectorWithSi5 } from '../components/ProductSelectorWithSi5';
+import { ProductSelector } from '../components/ProductSelector';
 import { loadProductsWithDeviceCache, type CachedProduct } from '../services/productCatalogCache';
 
 export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'concorrencia' }> = ({ mode }) => {
@@ -73,7 +73,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
             Possui etiqueta na gôndola
           </label>
         </div>
-        <ProductSelectorWithSi5
+        <ProductSelector
           products={products}
           value={form.product_id}
           onChange={(pid) => setForm({ ...form, product_id: pid })}

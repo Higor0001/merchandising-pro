@@ -4,7 +4,7 @@ import { apiFetch } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { PhotoInput } from '../components/PhotoInput';
-import { ProductSelectorWithSi5 } from '../components/ProductSelectorWithSi5';
+import { ProductSelector } from '../components/ProductSelector';
 import { loadProductsWithDeviceCache, type CachedProduct } from '../services/productCatalogCache';
 
 const OCCURRENCE_TYPES = [
@@ -225,7 +225,7 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
             {['Alta', 'Média', 'Baixa'].map((p) => <option key={p}>{p}</option>)}
           </select>
         </div>
-        <ProductSelectorWithSi5
+        <ProductSelector
           products={products}
           value={occForm.product_id}
           onChange={(pid) => setOccForm({ ...occForm, product_id: pid })}

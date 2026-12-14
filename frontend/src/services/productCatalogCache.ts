@@ -5,14 +5,13 @@ import {
   setCatalogRecord,
 } from './offlineDb';
 
-const CATALOG_STORE_KEY = 'si5_catalog_v8';
-const SEARCH_CACHE_STORE_KEY = 'si5_search_cache_v8';
-const LEGACY_CATALOG_KEY = 'merchpro_si5_catalog_v3';
+const CATALOG_STORE_KEY = 'catalog_products_v9';
 
 export interface CachedProduct {
   id: number;
   sku: string;
   ean: string;
+  store_code?: string;
   name: string;
   brand_id?: number | null;
   brand_name?: string;
@@ -21,21 +20,15 @@ export interface CachedProduct {
   weight?: string;
   system_price?: number;
   image_url?: string;
-  ncm?: string;
-  cest_codigo?: string;
-  cest_descricao?: string;
   source?: string;
-  si5_raw?: any;
 }
 
 let memoryCatalog: CachedProduct[] = [];
 let memorySyncedAt: string | null = null;
-let memorySearchCache: Record<string, number[]> = {};
 
 export function clearAllSearchAndCatalogCache() {
   memoryCatalog = [];
   memorySyncedAt = null;
-  memorySearchCache = {};
   void clearCatalogAndSearchCaches();
 }
 
@@ -52,11 +45,6 @@ export function saveDeviceCatalog(products: CachedProduct[]) {
   memoryCatalog = clean;
   memorySyncedAt = new Date().toISOString();
   void setCatalogRecord(CATALOG_STORE_KEY, clean);
-  try {
-    localStorage.removeItem(LEGACY_CATALOG_KEY);
-  } catch {
-    // ignore
-  }
 }
 
 export function upsertProductsInDeviceCache(newProducts: CachedProduct[]): CachedProduct[] {
@@ -82,19 +70,6 @@ export async function loadProductsWithDeviceCache(forceServer = false): Promise<
       memorySyncedAt = idbRec.updatedAt;
       return getDeviceCatalog();
     }
-    // Migrar cache legado do localStorage se existir
-    try {
-      const legacy = localStorage.getItem(LEGACY_CATALOG_KEY);
-      if (legacy) {
-        const parsed: CachedProduct[] = JSON.parse(legacy);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          saveDeviceCatalog(parsed);
-          return getDeviceCatalog();
-        }
-      }
-    } catch {
-      // ignore
-    }
   }
 
   const fresh = await apiFetch<CachedProduct[]>('/products');
@@ -104,21 +79,22 @@ export async function loadProductsWithDeviceCache(forceServer = false): Promise<
   return fresh || [];
 }
 
-export async function syncFullCatalogFromSi5(
-  query = ''
-): Promise<{ products: CachedProduct[]; inserted: number; updated: number; pages_fetched: number }> {
-  const res = await apiFetch<{ inserted: number; updated: number; pages_fetched: number }>('/si5/full-pull', {
-    method: 'POST',
-    body: JSON.stringify({ q: query }),
-  });
-  const all = await apiFetch<CachedProduct[]>('/products');
-  saveDeviceCatalog(all);
-  return {
-    products: all,
-    inserted: res.inserted || 0,
-    updated: res.updated || 0,
-    pages_fetched: res.pages_fetched || 1,
-  };
+/**
+ * Localiza um produto pelo EAN no cache local; caso não esteja presente, recarrega do banco de dados.
+ */
+export async function findProductByEanInCatalog(
+  ean: string,
+  currentProducts: CachedProduct[]
+): Promise<{ product: CachedProduct | null; allProducts: CachedProduct[] }> {
+  const clean = ean.trim();
+  const localMatch = currentProducts.find((p) => p.ean === clean || p.sku === clean);
+  if (localMatch) {
+    return { product: localMatch, allProducts: currentProducts };
+  }
+
+  const refreshed = await loadProductsWithDeviceCache(true);
+  const serverMatch = refreshed.find((p) => p.ean === clean || p.sku === clean) || null;
+  return { product: serverMatch, allProducts: refreshed };
 }
 
 export async function pullPepsicoFromOpenFoodFacts(): Promise<{
@@ -139,47 +115,4 @@ export async function pullPepsicoFromOpenFoodFacts(): Promise<{
     updated: res.updated || 0,
     brands_processed: res.brands_processed || 0,
   };
-}
-
-export async function searchOrResolveSi5WithDeviceCache(
-  query: string,
-  currentProducts: CachedProduct[]
-): Promise<{ matched: CachedProduct[]; allProducts: CachedProduct[]; fromCache: boolean }> {
-  const q = query.trim();
-  const qLower = q.toLowerCase();
-
-  if (/^\d{8,14}$/.test(q)) {
-    const exactLocal = currentProducts.find((p) => p.ean === q || p.sku === q);
-    if (exactLocal) {
-      return { matched: [exactLocal], allProducts: currentProducts, fromCache: true };
-    }
-  }
-
-  if (Object.keys(memorySearchCache).length === 0) {
-    const rec = await getCatalogRecord<Record<string, number[]>>(SEARCH_CACHE_STORE_KEY);
-    if (rec?.data) memorySearchCache = rec.data;
-  }
-
-  if (memorySearchCache[qLower]?.length) {
-    const ids = new Set(memorySearchCache[qLower]);
-    const localMatches = currentProducts.filter((p) => ids.has(p.id));
-    if (localMatches.length > 0) {
-      return { matched: localMatches, allProducts: currentProducts, fromCache: true };
-    }
-  }
-
-  const res = await apiFetch<{ products: CachedProduct[] }>('/si5/search-and-cache', {
-    method: 'POST',
-    body: JSON.stringify({ q, per_page: 20 }),
-  });
-
-  const returned = res.products || [];
-  const updatedCatalog = upsertProductsInDeviceCache(returned);
-
-  if (returned.length > 0) {
-    memorySearchCache = { ...memorySearchCache, [qLower]: returned.map((p) => p.id) };
-    void setCatalogRecord(SEARCH_CACHE_STORE_KEY, memorySearchCache);
-  }
-
-  return { matched: returned, allProducts: updatedCatalog, fromCache: false };
 }

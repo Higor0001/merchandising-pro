@@ -188,7 +188,7 @@ export async function clearCatalogAndSearchCaches(): Promise<void> {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('merchpro_si5_') || k.startsWith('merchpro_cache_'))) {
+      if (k && (k.startsWith('merchpro_catalog_') || k.startsWith('merchpro_cache_'))) {
         keysToRemove.push(k);
       }
     }

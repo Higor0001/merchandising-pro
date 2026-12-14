@@ -4,7 +4,7 @@
 
 - A API exige um token Bearer válido nas rotas protegidas; o acesso administrativo provisório foi removido.
 - O frontend não cria mais um usuário administrativo local nem envia certificados provisórios.
-- A migração do catálogo SI5 não apaga a coleção `products`; itens já existentes são mantidos e os ausentes são acrescentados.
+- A migração do catálogo oficial não apaga a coleção `products`; itens já existentes têm seus IDs preservados e os novos itens da nota são acrescentados.
 - O upload valida o formato real da imagem e retorna erro se Cloudinary e GridFS não conseguirem persistir a evidência.
 - A senha inicial de seed não é mais escrita nos logs de produção.
 

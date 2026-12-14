@@ -7,13 +7,6 @@ const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile } = require('..
 const { sendPhotoToTelegram } = require('../services/telegramService');
 const { applyAuditWatermark } = require('../services/imageAnnotator');
 const { escapeRegex } = require('../utils/security');
-const {
-  isSi5Configured,
-  searchSi5Products,
-  getSi5ProductByBarcode,
-  syncSi5Catalog,
-  resolveAndImportSi5Barcode,
-} = require('../services/si5Service');
 const { pullPepsicoFromOpenFoodFacts } = require('../services/openFoodFactsService');
 
 const router = express.Router();
@@ -40,7 +33,7 @@ router.post('/brands', authorize('admin', 'supervisor'), async (req, res, next) 
   } catch (err) { next(err); }
 });
 
-// --- PRODUCTS (Somente leitura do banco local; SI5 só é chamada quando solicitada) ---
+// --- PRODUCTS (Catálogo salvo no banco de dados local) ---
 router.get('/products', async (req, res, next) => {
   try {
     const { ean, category, brand_id, q, include_inactive } = req.query;
@@ -96,6 +89,7 @@ router.post('/products', authorize('admin', 'supervisor'), async (req, res, next
       system_price: Number(system_price || 0),
       min_stock: Number(min_stock || 10),
       ideal_facings: Number(ideal_facings || 4),
+      source: 'manual',
       active: 1,
       created_at: nowStr(),
     };
@@ -470,85 +464,6 @@ router.post('/planograms', enforceVisitExecutionIntegrity, async (req, res, next
   } catch (err) { next(err); }
 });
 
-// --- SI5 GLOBAL API INTEGRATION ---
-router.get('/si5/search', async (req, res) => {
-  try {
-    const { q = '', page = 1, per_page = 12 } = req.query;
-    const result = await searchSi5Products({ q, page, per_page });
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.get('/si5/barcode/:codbar', async (req, res) => {
-  try {
-    const result = await getSi5ProductByBarcode(req.params.codbar);
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.post('/si5/sync', authorize('admin', 'supervisor'), async (req, res) => {
-  try {
-    const { q = '', pages = 2, per_page = 100, full = false } = req.body || {};
-    const result = await syncSi5Catalog({
-      q: String(q),
-      pages: Math.min(100, Math.max(1, Number(pages || 2))),
-      per_page: Math.min(100, Math.max(10, Number(per_page || 100))),
-      full: Boolean(full),
-    });
-    await logAudit(req.user, 'SI5_SYNC', 'products', null, `Sincronização SI5 (${result.pages_fetched} pág): ${result.inserted} novos, ${result.updated} atualizados`);
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.post('/si5/full-pull', authorize('admin', 'supervisor'), async (req, res) => {
-  try {
-    const { q = '' } = req.body || {};
-    const result = await syncSi5Catalog({ q: String(q), full: true, per_page: 100 });
-    await logAudit(req.user, 'SI5_FULL_PULL', 'products', null, `Puxada completa SI5 (${result.pages_fetched} páginas): ${result.inserted} novos, ${result.updated} atualizados`);
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-router.post('/si5/resolve-ean', async (req, res) => {
-  try {
-    const { ean } = req.body || {};
-    const result = await resolveAndImportSi5Barcode(ean);
-    if (result.from_si5) {
-      await logAudit(req.user, 'SI5_RESOLVE_EAN', 'products', result.product.id, `Produto ${result.product.name} (${ean}) importado via SI5`);
-    }
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// Busca na SI5 por texto ou EAN, já salva tudo no banco local e retorna os produtos completos
-router.post('/si5/search-and-cache', async (req, res) => {
-  try {
-    const { q = '', per_page = 20 } = req.body || {};
-    const query = String(q).trim();
-    if (!query) return res.status(400).json({ error: 'Informe um nome ou código EAN para buscar na SI5.' });
-
-    if (/^\d{8,14}$/.test(query)) {
-      const resolved = await resolveAndImportSi5Barcode(query);
-      return res.json({ products: [resolved.product], from_si5: resolved.from_si5 });
-    }
-
-    const result = await syncSi5Catalog({ q: query, pages: 1, per_page: Math.min(50, Number(per_page || 20)) });
-    res.json({ products: result.products, inserted: result.inserted, updated: result.updated });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
 // --- OPEN FOOD FACTS (CARGA GRATUITA CATÁLOGO PEPSICO) ---
 router.post('/openfoodfacts/pull-pepsico', authorize('admin', 'supervisor'), async (req, res, next) => {
   try {
@@ -558,69 +473,6 @@ router.post('/openfoodfacts/pull-pepsico', authorize('admin', 'supervisor'), asy
   } catch (err) {
     next(err);
   }
-});
-
-router.post('/si5/import', async (req, res, next) => {
-  try {
-    const { codbar, produto, marca, categoria, embalagem, preco_medio, target_product_id } = req.body || {};
-    if (!codbar || !produto) {
-      return res.status(400).json({ error: 'Código de barras (codbar) e nome do produto são obrigatórios.' });
-    }
-
-    const productsCol = await col('products');
-    if (target_product_id) {
-      const tid = Number(target_product_id);
-      const existing = await productsCol.findOne({ id: tid });
-      if (!existing) return res.status(404).json({ error: 'Produto destino não encontrado.' });
-      await productsCol.updateOne(
-        { id: tid },
-        {
-          $set: {
-            ean: String(codbar),
-            system_price: Number(preco_medio || 0) || existing.system_price,
-          },
-        }
-      );
-      await logAudit(req.user, 'SI5_UPDATE_EAN', 'products', tid, `EAN ${codbar} vinculado via SI5 Global`);
-      return res.json(await productsCol.findOne({ id: tid }, { projection: { _id: 0 } }));
-    }
-
-    const brandsCol = await col('brands');
-    let brandId = null;
-    if (marca) {
-      const existingBrand = await brandsCol.findOne({ name: { $regex: `^${escapeRegex(marca.trim())}$`, $options: 'i' } });
-      if (existingBrand) {
-        brandId = existingBrand.id;
-      } else {
-        brandId = await nextId('brands');
-        await brandsCol.insertOne({ id: brandId, name: marca.trim(), is_own: 1, color: '#1d4ed8' });
-      }
-    }
-
-    if (await productsCol.findOne({ ean: String(codbar) })) {
-      return res.status(400).json({ error: 'Já existe um produto cadastrado com este EAN.' });
-    }
-
-    const normalizedProductName = String(produto).trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR');
-    const id = await nextId('products');
-    const doc = {
-      id,
-      sku: `SI5-${String(codbar)}`,
-      ean: String(codbar),
-      name: normalizedProductName,
-      brand_id: brandId,
-      category: categoria || 'Geral',
-      unit: embalagem || 'UN',
-      system_price: Number(preco_medio || 0),
-      min_stock: 10,
-      ideal_facings: 4,
-      active: 1,
-      created_at: nowStr(),
-    };
-    await productsCol.insertOne(doc);
-    await logAudit(req.user, 'SI5_IMPORT', 'products', id, `Produto ${normalizedProductName} (${codbar}) importado via SI5 Global`);
-    res.status(201).json(doc);
-  } catch (err) { next(err); }
 });
 
 module.exports = router;

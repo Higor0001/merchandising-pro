@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, Boxes, FileDown, FileSpreadsheet, AlertTriangle, PackageX, Store, Filter } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { useToast } from '../context/ToastContext';
-import { ProductSelectorWithSi5 } from '../components/ProductSelectorWithSi5';
+import { ProductSelector } from '../components/ProductSelector';
 import { loadProductsWithDeviceCache, type CachedProduct } from '../services/productCatalogCache';
 
 const CONDITIONS = ['Normal', 'Próximo Vencimento', 'Vencido', 'Embalagem Danificada', 'Avaria'] as const;
@@ -246,7 +246,7 @@ export const ExpiryAndInventoryPage: React.FC<{ mode: 'validades' | 'estoque' }>
           <div className="font-bold text-sm text-slate-800 flex items-center gap-2">
             <CalendarClock className="w-4 h-4 text-rose-600" /> Conferir Validade / Retirada / Avaria
           </div>
-          <ProductSelectorWithSi5
+          <ProductSelector
             products={products}
             value={expForm.product_id}
             onChange={(pid) => setExpForm({ ...expForm, product_id: pid })}
@@ -467,7 +467,7 @@ export const ExpiryAndInventoryPage: React.FC<{ mode: 'validades' | 'estoque' }>
         <div className="font-bold text-sm text-slate-800 flex items-center gap-2">
           <Boxes className="w-4 h-4 text-blue-600" /> Movimentação / Separação para Merchandising
         </div>
-        <ProductSelectorWithSi5
+        <ProductSelector
           products={products}
           value={movForm.product_id}
           onChange={(pid) => setMovForm({ ...movForm, product_id: pid })}

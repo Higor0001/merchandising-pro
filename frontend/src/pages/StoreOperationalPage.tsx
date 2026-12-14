@@ -29,7 +29,7 @@ import { apiFetch } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { PhotoInput, prepareHdImageFile } from '../components/PhotoInput';
-import { ProductSelectorWithSi5 } from '../components/ProductSelectorWithSi5';
+import { ProductSelector } from '../components/ProductSelector';
 import {
   collectAvailableWeights,
   groupProductsWithoutWeight,
@@ -37,7 +37,6 @@ import {
 } from '../utils/productWeights';
 import {
   loadProductsWithDeviceCache,
-  syncFullCatalogFromSi5,
   type CachedProduct,
 } from '../services/productCatalogCache';
 
@@ -84,7 +83,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   const [workflow, setWorkflow] = useState<any>(null);
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
-  const [syncingSi5, setSyncingSi5] = useState(false);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
 
   // Step 2: Selfie + Initial & Complementary Photo states (envio automático imediato)
   const [initialArea, setInitialArea] = useState('Corredor Principal');
@@ -466,22 +465,22 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     }
   };
 
-  // Etapa 4: Sincronizar Catálogo Completo da SI5 para o Dispositivo
-  const handleSyncSi5ToDevice = async () => {
-    setSyncingSi5(true);
+  // Etapa 4: Atualizar Catálogo Oficial do Banco para o Dispositivo
+  const handleRefreshCatalogToDevice = async () => {
+    setRefreshingCatalog(true);
     try {
-      const res = await syncFullCatalogFromSi5('');
-      setProducts(res.products);
-      if (res.products.length > 0) {
-        setRepForm((f) => ({ ...f, product_id: f.product_id || String(res.products[0].id) }));
-        setValForm((f) => ({ ...f, product_id: f.product_id || String(res.products[0].id) }));
-        setPriceForm((f) => ({ ...f, product_id: f.product_id || String(res.products[0].id) }));
+      const freshProducts = await loadProductsWithDeviceCache(true);
+      setProducts(freshProducts);
+      if (freshProducts.length > 0) {
+        setRepForm((f) => ({ ...f, product_id: f.product_id || String(freshProducts[0].id) }));
+        setValForm((f) => ({ ...f, product_id: f.product_id || String(freshProducts[0].id) }));
+        setPriceForm((f) => ({ ...f, product_id: f.product_id || String(freshProducts[0].id) }));
       }
-      notify('ok', `Catálogo completo SI5 salvo no dispositivo (${res.products.length} produtos; ${res.inserted} novos, ${res.updated} atualizados).`);
+      notify('ok', `Catálogo atualizado do banco de dados (${freshProducts.length} produtos salvos no dispositivo).`);
     } catch (err: any) {
-      notify('err', err.message || 'Erro ao sincronizar catálogo da SI5.');
+      notify('err', err.message || 'Erro ao atualizar catálogo do banco.');
     } finally {
-      setSyncingSi5(false);
+      setRefreshingCatalog(false);
     }
   };
 
@@ -1309,7 +1308,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                           className="px-2.5 py-2 border rounded-xl text-xs"
                         />
                       </div>
-                      <ProductSelectorWithSi5
+                      <ProductSelector
                         products={products}
                         value={item.product_id}
                         onChange={(pid) => {
@@ -1347,13 +1346,13 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    disabled={syncingSi5}
-                    onClick={handleSyncSi5ToDevice}
+                    disabled={refreshingCatalog}
+                    onClick={handleRefreshCatalogToDevice}
                     className="px-3 py-2 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-1.5"
-                    title="Carrega todos os produtos completos da SI5 e salva neste dispositivo"
+                    title="Atualiza o catálogo de produtos do banco de dados neste dispositivo"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncingSi5 ? 'animate-spin' : ''}`} />
-                    {syncingSi5 ? 'Sincronizando SI5...' : `Catálogo no Dispositivo (${products.length})`}
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingCatalog ? 'animate-spin' : ''}`} />
+                    {refreshingCatalog ? 'Atualizando...' : `Catálogo no Dispositivo (${products.length})`}
                   </button>
                   <button
                     type="button"
@@ -1399,7 +1398,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
 
               {execTab === 'abastecimento' && (
                 <form onSubmit={handleSaveReplenishment} className="space-y-3">
-                  <ProductSelectorWithSi5
+                  <ProductSelector
                     products={products}
                     value={repForm.product_id}
                     onChange={(pid) => setRepForm({ ...repForm, product_id: pid })}
@@ -1578,7 +1577,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
 
               {execTab === 'validade' && (
                 <form onSubmit={handleSaveExpiry} className="space-y-3">
-                  <ProductSelectorWithSi5
+                  <ProductSelector
                     products={products}
                     value={valForm.product_id}
                     onChange={(pid) => setValForm({ ...valForm, product_id: pid })}
@@ -1639,7 +1638,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
 
               {execTab === 'preco' && (
                 <form onSubmit={handleSavePrice} className="space-y-3">
-                  <ProductSelectorWithSi5
+                  <ProductSelector
                     products={products}
                     value={priceForm.product_id}
                     onChange={(pid) => setPriceForm({ ...priceForm, product_id: pid })}
@@ -1705,7 +1704,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                       {['Alta', 'Média', 'Baixa'].map((p) => <option key={p}>{p}</option>)}
                     </select>
                   </div>
-                  <ProductSelectorWithSi5
+                  <ProductSelector
                     products={products}
                     value={occForm.product_id}
                     onChange={(pid) => setOccForm({ ...occForm, product_id: pid })}

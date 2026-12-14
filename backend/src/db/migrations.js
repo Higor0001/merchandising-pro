@@ -3,7 +3,7 @@ const { col, nextId, nowStr } = require('./database');
 let cachedCatalog = null;
 function getPepsicoCatalog() {
   if (!cachedCatalog) {
-    cachedCatalog = require('./pepsico_catalog_si5.json');
+    cachedCatalog = require('./pepsico_catalog.json');
   }
   return cachedCatalog;
 }
@@ -30,6 +30,7 @@ async function runIncrementalMigrations() {
             'migration_clear_history_site_only_v1',
             'migration_clean_pack_names_v4',
             'migration_uppercase_products_v5',
+            'migration_replace_si5_with_nota_v6',
           ],
         },
       })
@@ -93,7 +94,7 @@ async function runIncrementalMigrations() {
       );
     }
 
-    // 3. Importação compatível do catálogo SI5 sem apagar produtos existentes.
+    // 3. Importação inicial do catálogo oficial sem apagar produtos existentes.
     // IDs existentes são preservados para manter vínculos com visitas, estoque e histórico.
     const alreadyReplaced = doneSet.has('migration_pepsico_si5_clean_v1');
     if (!alreadyReplaced) {
@@ -139,20 +140,19 @@ async function runIncrementalMigrations() {
 
           docs.push({
             id: await nextId('products'),
-            sku: `SI5-${ean}`,
+            sku: `PEP-${ean}`,
             ean,
+            store_code: item.store_code || '',
             name: item.name,
             brand_id: brandId,
-            category: item.category || 'MERCEARIA',
+            category: item.category || 'SNACKS & SALGADINHOS',
             unit: item.unit || 'UN',
             weight: item.weight || '',
             system_price: Number(item.system_price || 0),
-            ncm: item.ncm || '',
-            cest_codigo: item.cest_codigo || '',
             image_url: item.image_url || '',
             min_stock: 10,
             ideal_facings: 4,
-            source: 'si5',
+            source: item.source || 'nota_perim_lj102',
             active: 1,
             created_at: createdAt,
           });
@@ -552,6 +552,184 @@ async function runIncrementalMigrations() {
         { $set: { seq: bulkOps.length, migrated_at: migratedAt } },
         { upsert: true }
       );
+    }
+
+    // 9. Substituição definitiva do catálogo antigo (SI5) pelos 100 produtos oficiais (88 da nota Perim LJ102 + 12 da CDA Distribuidora).
+    // Preserva IDs existentes para manter histórico íntegro e desativa itens antigos oriundos da SI5.
+    const alreadyReplacedWithNotaV6 = doneSet.has('migration_replace_si5_with_nota_v6');
+    if (!alreadyReplacedWithNotaV6) {
+      const pepsicoCatalog = getPepsicoCatalog();
+      if (Array.isArray(pepsicoCatalog) && pepsicoCatalog.length > 0) {
+        const productsCol = await col('products');
+        const brandsCol = await col('brands');
+        const migratedAt = nowStr();
+
+        const [existingProducts, existingBrands] = await Promise.all([
+          productsCol
+            .find({}, { projection: { _id: 0, id: 1, sku: 1, ean: 1, name: 1, image_url: 1, source: 1, active: 1 } })
+            .toArray(),
+          brandsCol.find({}).toArray(),
+        ]);
+
+        const maxProductId = existingProducts.reduce((max, p) => Math.max(max, Number(p.id || 0)), 0);
+        const maxBrandId = existingBrands.reduce((max, b) => Math.max(max, Number(b.id || 0)), 0);
+        await Promise.all([
+          countersCol.updateOne({ _id: 'products' }, { $max: { seq: maxProductId } }, { upsert: true }),
+          countersCol.updateOne({ _id: 'brands' }, { $max: { seq: maxBrandId } }, { upsert: true }),
+        ]);
+
+        const brandByLower = new Map(
+          existingBrands.map((b) => [String(b.name || '').trim().toLowerCase(), b])
+        );
+
+        const ensureBrand = async (brandName) => {
+          const cleanName = String(brandName || 'PepsiCo').trim();
+          const key = cleanName.toLowerCase();
+          const found = brandByLower.get(key);
+          if (found) return found.id;
+          const id = await nextId('brands');
+          const doc = { id, name: cleanName, is_own: 1, color: '#1d4ed8' };
+          await brandsCol.insertOne(doc);
+          brandByLower.set(key, doc);
+          return id;
+        };
+
+        for (const bName of [...new Set(pepsicoCatalog.map((i) => String(i.brand || 'PepsiCo').trim()))]) {
+          await ensureBrand(bName);
+        }
+
+        // Prioriza registro com menor ID caso existam duplicatas de EAN no banco
+        existingProducts.sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+        const existingByEan = new Map();
+        const duplicateProductIds = new Set();
+        for (const p of existingProducts) {
+          const ean = String(p.ean || '').trim();
+          if (!ean) continue;
+          if (!existingByEan.has(ean)) {
+            existingByEan.set(ean, p);
+          } else {
+            duplicateProductIds.add(p.id);
+          }
+        }
+
+        const canonicalByEan = new Map(
+          pepsicoCatalog
+            .map((item) => [String(item.ean || '').trim(), item])
+            .filter(([ean]) => Boolean(ean && ean !== 'A CONFERIR'))
+        );
+
+        const newItems = Array.from(canonicalByEan.values()).filter(
+          (item) => !existingByEan.has(String(item.ean || '').trim())
+        );
+
+        let nextNewId = 1;
+        if (newItems.length > 0) {
+          const curCounter = await countersCol.findOne({ _id: 'products' });
+          const baseSeq = Math.max(maxProductId, Number(curCounter?.seq || 0));
+          await countersCol.updateOne(
+            { _id: 'products' },
+            { $set: { seq: baseSeq + newItems.length } },
+            { upsert: true }
+          );
+          nextNewId = baseSeq + 1;
+        }
+
+        const bulkOps = [];
+
+        // 1) Upsert dos 88 produtos da nota
+        for (const [ean, item] of canonicalByEan.entries()) {
+          const brandName = String(item.brand || 'PepsiCo').trim();
+          const brandId = brandByLower.get(brandName.toLowerCase())?.id ?? null;
+          const existing = existingByEan.get(ean);
+          const cleanUpperName = String(item.name || '').trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR');
+
+          if (existing) {
+            bulkOps.push({
+              updateOne: {
+                filter: { id: existing.id },
+                update: {
+                  $set: {
+                    sku: `PEP-${ean}`,
+                    ean,
+                    store_code: item.store_code || '',
+                    name: cleanUpperName,
+                    brand_id: brandId,
+                    category: item.category || 'SNACKS & SALGADINHOS',
+                    unit: item.unit || 'UN',
+                    weight: item.weight || '',
+                    image_url: item.image_url || existing.image_url || '',
+                    source: item.source || 'nota_perim_lj102',
+                    active: 1,
+                    updated_at: migratedAt,
+                  },
+                  $unset: { si5_raw: '', deactivated_reason: '' },
+                },
+              },
+            });
+          } else {
+            bulkOps.push({
+              insertOne: {
+                document: {
+                  id: nextNewId++,
+                  sku: `PEP-${ean}`,
+                  ean,
+                  store_code: item.store_code || '',
+                  name: cleanUpperName,
+                  brand_id: brandId,
+                  category: item.category || 'SNACKS & SALGADINHOS',
+                  unit: item.unit || 'UN',
+                  weight: item.weight || '',
+                  system_price: Number(item.system_price || 0),
+                  image_url: item.image_url || '',
+                  min_stock: 10,
+                  ideal_facings: 4,
+                  source: item.source || 'nota_perim_lj102',
+                  active: 1,
+                  created_at: migratedAt,
+                  updated_at: migratedAt,
+                },
+              },
+            });
+          }
+        }
+
+        // 2) Desativar itens antigos vindos da SI5 / catálogos anteriores que não fazem parte da nota (e duplicatas)
+        for (const prod of existingProducts) {
+          const ean = String(prod.ean || '').trim();
+          const isDuplicate = duplicateProductIds.has(prod.id);
+          const inNota = canonicalByEan.has(ean);
+          const isLegacyCatalog =
+            !prod.source ||
+            ['si5', 'pepsico_catalog_v2', 'pepsico_2026', 'openfoodfacts'].includes(prod.source) ||
+            String(prod.sku || '').startsWith('SI5-');
+
+          if (isDuplicate || (!inNota && isLegacyCatalog)) {
+            bulkOps.push({
+              updateOne: {
+                filter: { id: prod.id },
+                update: {
+                  $set: {
+                    active: 0,
+                    deactivated_reason: 'Substituído pelo catálogo oficial da nota (remoção SI5)',
+                    updated_at: migratedAt,
+                  },
+                  $unset: { si5_raw: '' },
+                },
+              },
+            });
+          }
+        }
+
+        if (bulkOps.length > 0) {
+          await productsCol.bulkWrite(bulkOps, { ordered: false });
+        }
+
+        await countersCol.updateOne(
+          { _id: 'migration_replace_si5_with_nota_v6' },
+          { $set: { seq: bulkOps.length, migrated_at: migratedAt } },
+          { upsert: true }
+        );
+      }
     }
   })().catch((err) => {
     migrationPromise = null;

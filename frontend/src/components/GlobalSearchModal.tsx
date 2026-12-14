@@ -31,7 +31,7 @@ const QUICK_MODULES: Array<{ id: MenuId; label: string; desc: string; managerOnl
   { id: 'campanhas', label: 'Campanhas', desc: 'Execução de ações promocionais' },
   { id: 'concorrencia', label: 'Concorrência', desc: 'Monitoramento de preços concorrentes' },
   { id: 'relatorios', label: 'Relatórios (PDF/Excel)', desc: 'Exportações gerenciais por período', managerOnly: true },
-  { id: 'configuracoes', label: 'Configurações & Equipe', desc: 'Usuários, marcas, SI5 e auditoria', managerOnly: true },
+  { id: 'configuracoes', label: 'Configurações & Equipe', desc: 'Usuários, marcas, catálogo e auditoria', managerOnly: true },
 ];
 
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({

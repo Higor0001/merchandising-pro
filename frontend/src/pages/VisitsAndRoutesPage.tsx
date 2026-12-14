@@ -20,7 +20,7 @@ import { apiFetch, readCachedApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { PhotoInput } from '../components/PhotoInput';
-import { ProductSelectorWithSi5 } from '../components/ProductSelectorWithSi5';
+import { ProductSelector } from '../components/ProductSelector';
 import { loadProductsWithDeviceCache, type CachedProduct } from '../services/productCatalogCache';
 import {
   collectAvailableWeights,
@@ -1079,7 +1079,7 @@ export const VisitsAndRoutesPage: React.FC<{
 
                 {activeActionTab === 'preco' && (
                   <form onSubmit={handleSubmitPrice} className="space-y-2">
-                    <ProductSelectorWithSi5
+                    <ProductSelector
                       products={products as CachedProduct[]}
                       value={priceForm.product_id}
                       onChange={(pid) => setPriceForm({ ...priceForm, product_id: pid })}
