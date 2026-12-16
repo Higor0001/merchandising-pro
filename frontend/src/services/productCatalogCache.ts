@@ -23,6 +23,24 @@ export interface CachedProduct {
   source?: string;
 }
 
+export function normalizeProductGtin(value: string): string {
+  return String(value || '').replace(/\D/g, '');
+}
+
+export function isValidProductGtin(value: string): boolean {
+  const code = normalizeProductGtin(value);
+  if (![8, 12, 13, 14].includes(code.length)) return false;
+  const digits = code.split('').map(Number);
+  const checkDigit = digits.pop()!;
+  let sum = 0;
+  let weight = 3;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    sum += digits[i] * weight;
+    weight = weight === 3 ? 1 : 3;
+  }
+  return (10 - (sum % 10)) % 10 === checkDigit;
+}
+
 let memoryCatalog: CachedProduct[] = [];
 let memorySyncedAt: string | null = null;
 
@@ -86,14 +104,15 @@ export async function findProductByEanInCatalog(
   ean: string,
   currentProducts: CachedProduct[]
 ): Promise<{ product: CachedProduct | null; allProducts: CachedProduct[] }> {
-  const clean = ean.trim();
-  const localMatch = currentProducts.find((p) => p.ean === clean || p.sku === clean);
+  const clean = normalizeProductGtin(ean);
+  if (!isValidProductGtin(clean)) return { product: null, allProducts: currentProducts };
+  const localMatch = currentProducts.find((p) => normalizeProductGtin(p.ean) === clean);
   if (localMatch) {
     return { product: localMatch, allProducts: currentProducts };
   }
 
   const refreshed = await loadProductsWithDeviceCache(true);
-  const serverMatch = refreshed.find((p) => p.ean === clean || p.sku === clean) || null;
+  const serverMatch = refreshed.find((p) => normalizeProductGtin(p.ean) === clean) || null;
   return { product: serverMatch, allProducts: refreshed };
 }
 
