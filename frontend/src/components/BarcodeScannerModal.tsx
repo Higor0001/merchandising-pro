@@ -56,10 +56,32 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         const detector = new window.BarcodeDetector({ formats });
         let lastCode = '';
         let stableFrames = 0;
+        // Recorta exatamente a moldura visível, considerando o object-fit: contain.
+        const scanCanvas = document.createElement('canvas');
+        const scanContext = scanCanvas.getContext('2d');
         const scanLoop = async () => {
           if (!active || !videoRef.current) return;
           try {
-            const codes = await detector.detect(videoRef.current);
+            const video = videoRef.current;
+            const bounds = video.getBoundingClientRect();
+            const scale = Math.min(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
+            const renderedWidth = video.videoWidth * scale;
+            const renderedHeight = video.videoHeight * scale;
+            const offsetX = (bounds.width - renderedWidth) / 2;
+            const offsetY = (bounds.height - renderedHeight) / 2;
+            const focusWidth = bounds.width * 0.84;
+            const focusHeight = 80;
+            const focusLeft = (bounds.width - focusWidth) / 2;
+            const focusTop = (bounds.height - focusHeight) / 2;
+            const sx = Math.max(0, (focusLeft - offsetX) / scale);
+            const sy = Math.max(0, (focusTop - offsetY) / scale);
+            const sw = Math.min(video.videoWidth - sx, focusWidth / scale);
+            const sh = Math.min(video.videoHeight - sy, focusHeight / scale);
+            if (!scanContext || sw <= 0 || sh <= 0) throw new Error('Área de foco indisponível');
+            scanCanvas.width = Math.round(sw);
+            scanCanvas.height = Math.round(sh);
+            scanContext.drawImage(video, sx, sy, sw, sh, 0, 0, scanCanvas.width, scanCanvas.height);
+            const codes = await detector.detect(scanCanvas);
             const raw = codes[0]?.rawValue || '';
             const code = raw.replace(/\D/g, '');
             if (isValidProductGtin(code)) {
@@ -107,7 +129,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         });
         await html5Scanner.start(
           { facingMode: 'environment' },
-          { fps: 15, aspectRatio: 1.7777778, disableFlip: true, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, qrbox: (viewfinderWidth, viewfinderHeight) => ({ width: Math.min(Math.floor(viewfinderWidth * 0.9), 420), height: Math.min(Math.max(90, Math.floor(viewfinderHeight * 0.28)), 150) }) },
+          { fps: 15, aspectRatio: 1.7777778, disableFlip: true, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, qrbox: (viewfinderWidth) => ({ width: Math.floor(viewfinderWidth * 0.84), height: 80 }) },
           (decodedText) => {
             if (!active || !decodedText) return;
             const code = decodedText.replace(/\D/g, '');
@@ -156,8 +178,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-950/80 flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain" style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))', paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
-      <div className="bg-white rounded-2xl w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-4 sm:p-5 space-y-3 shadow-2xl">
+    <div className="fixed inset-0 z-[100] bg-slate-950/90 flex items-center justify-center overflow-hidden" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))', paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))', paddingLeft: '0.75rem', paddingRight: '0.75rem' }}>
+      <div className="bg-white rounded-2xl w-full max-w-lg max-h-full overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3 shadow-2xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-slate-800">
             <Barcode className="w-5 h-5 text-blue-600" />
@@ -174,13 +196,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             <span>{cameraError}</span>
           </div>
         ) : useFallbackLib ? (
-          <div className="rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px] flex items-center justify-center relative">
+          <div className="rounded-xl overflow-hidden bg-black h-[min(34dvh,280px)] min-h-[160px] aspect-video flex items-center justify-center relative">
             <div id={`barcode-reader-${readerDomId}`} className="w-full max-h-full" />
             <div className="pointer-events-none absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
           </div>
         ) : (
           <div className="relative rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px]">
-            <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
+            <video ref={videoRef} className="w-full h-full object-contain" muted playsInline />
             <div className="absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
             <div className="absolute bottom-2 left-0 right-0 text-center text-xs text-white drop-shadow">Centralize o código dentro da moldura</div>
           </div>
