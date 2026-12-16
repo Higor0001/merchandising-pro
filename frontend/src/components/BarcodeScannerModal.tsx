@@ -24,22 +24,29 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   const [useFallbackLib, setUseFallbackLib] = useState(false);
   const readerDomId = useId().replace(/:/g, '_');
 
+  // Timbre curto e agudo, semelhante ao sinal sonoro de um leitor físico de caixa.
+  const playScannerTone = (context: AudioContext) => {
+    const startAt = context.currentTime;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(2500, startAt);
+    oscillator.frequency.exponentialRampToValueAtTime(1900, startAt + 0.075);
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.exponentialRampToValueAtTime(0.12, startAt + 0.004);
+    gain.gain.setValueAtTime(0.12, startAt + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.085);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + 0.09);
+  };
+
   const playBeep = () => {
     const context = audioContextRef.current;
     if (!context || context.state !== 'running') return;
     try {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const startAt = context.currentTime;
-      oscillator.type = 'sine';
-      oscillator.frequency.setValueAtTime(880, startAt);
-      gain.gain.setValueAtTime(0.0001, startAt);
-      gain.gain.exponentialRampToValueAtTime(0.2, startAt + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.2);
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start(startAt);
-      oscillator.stop(startAt + 0.21);
+      playScannerTone(context);
     } catch {
       // O som não pode interromper a leitura do código.
     }
@@ -55,18 +62,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       await context.resume();
       if (context.state === 'running') {
         setBeepEnabled(true);
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        const startAt = context.currentTime;
-        oscillator.type = 'sine';
-        oscillator.frequency.setValueAtTime(880, startAt);
-        gain.gain.setValueAtTime(0.0001, startAt);
-        gain.gain.exponentialRampToValueAtTime(0.2, startAt + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.2);
-        oscillator.connect(gain);
-        gain.connect(context.destination);
-        oscillator.start(startAt);
-        oscillator.stop(startAt + 0.21);
+        playScannerTone(context);
       }
     } catch {
       setBeepEnabled(false);
@@ -299,7 +295,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             onClick={() => { void activateBeep(); }}
             className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${beepEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}
           >
-            {beepEnabled ? 'Bip ativado' : 'Ativar / testar bip'}
+            {beepEnabled ? 'Bip ativado' : 'Ativar / testar som do scanner'}
           </button>
         </div>
 
