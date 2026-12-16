@@ -13,6 +13,7 @@ interface BarcodeScannerModalProps {
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose, onDetected }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const scannerAudioRef = useRef<HTMLAudioElement | null>(null);
   const onCloseRef = useRef(onClose);
   const onDetectedRef = useRef(onDetected);
   const [manualEan, setManualEan] = useState('');
@@ -24,29 +25,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   const [useFallbackLib, setUseFallbackLib] = useState(false);
   const readerDomId = useId().replace(/:/g, '_');
 
-  // Timbre curto e agudo, semelhante ao sinal sonoro de um leitor físico de caixa.
-  const playScannerTone = (context: AudioContext) => {
-    const startAt = context.currentTime;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = 'square';
-    oscillator.frequency.setValueAtTime(2500, startAt);
-    oscillator.frequency.exponentialRampToValueAtTime(1900, startAt + 0.075);
-    gain.gain.setValueAtTime(0.0001, startAt);
-    gain.gain.exponentialRampToValueAtTime(0.12, startAt + 0.004);
-    gain.gain.setValueAtTime(0.12, startAt + 0.045);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.085);
-    oscillator.connect(gain);
-    gain.connect(context.destination);
-    oscillator.start(startAt);
-    oscillator.stop(startAt + 0.09);
-  };
+  // Áudio original indicado pelo usuário (Myinstants), igual ao som de referência.
+  const SCANNER_SOUND_URL = 'https://www.myinstants.com/media/sounds/store-scanner-beep-sound-effect.mp3';
 
   const playBeep = () => {
-    const context = audioContextRef.current;
-    if (!context || context.state !== 'running') return;
+    const audio = scannerAudioRef.current;
+    if (!audio || !beepEnabled) return;
     try {
-      playScannerTone(context);
+      audio.pause();
+      audio.currentTime = 0;
+      void audio.play().catch(() => {
+        // O navegador pode bloquear áudio se ainda não houve interação do usuário.
+      });
     } catch {
       // O som não pode interromper a leitura do código.
     }
@@ -54,16 +44,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
 
   const activateBeep = async () => {
     try {
-      let context = audioContextRef.current;
-      if (!context || context.state === 'closed') {
-        context = new window.AudioContext();
-        audioContextRef.current = context;
-      }
-      await context.resume();
-      if (context.state === 'running') {
-        setBeepEnabled(true);
-        playScannerTone(context);
-      }
+      const audio = new Audio(SCANNER_SOUND_URL);
+      audio.preload = 'auto';
+      scannerAudioRef.current = audio;
+      await audio.play();
+      setBeepEnabled(true);
+      audio.pause();
+      audio.currentTime = 0;
     } catch {
       setBeepEnabled(false);
     }
@@ -230,14 +217,15 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       active = false;
       if (rafId) cancelAnimationFrame(rafId);
       if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (scannerAudioRef.current) {
+        scannerAudioRef.current.pause();
+        scannerAudioRef.current.currentTime = 0;
+      }
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         const contextToClose = audioContextRef.current;
         audioContextRef.current = null;
-        // Dá tempo para o último bip terminar antes de encerrar o contexto.
         window.setTimeout(() => {
-          if (contextToClose.state !== 'closed') {
-            void contextToClose.close().catch(() => {});
-          }
+          if (contextToClose.state !== 'closed') void contextToClose.close().catch(() => {});
         }, 300);
       }
       if (html5Scanner) {
