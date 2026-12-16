@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Barcode, PackagePlus, Sparkles, Send, FileText, Copy, CheckSquare, Search } from 'lucide-react';
+import { Barcode, PackagePlus, Sparkles, Send, FileText, Copy, CheckSquare, Search, CheckCircle2, CircleAlert, ClipboardList, Trash2 } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { exportToPDF } from '../services/exportUtils';
 import { useAuth } from '../context/AuthContext';
@@ -19,6 +19,8 @@ export const ReplenishmentPage: React.FC = () => {
   const [stores, setStores] = useState<any[]>([]);
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [separationItems, setSeparationItems] = useState<any[]>([]);
+  const [savingSeparation, setSavingSeparation] = useState(false);
 
   // Quick multi-select checklist for Telegram text / PDF
   const [quickStoreId, setQuickStoreId] = useState('');
@@ -40,8 +42,9 @@ export const ReplenishmentPage: React.FC = () => {
   });
 
   const load = async () => {
-    const [r, s, p] = await Promise.all([apiFetch('/replenishments'), apiFetch('/stores'), loadProductsWithDeviceCache(false)]);
+    const [r, s, p, separation] = await Promise.all([apiFetch('/replenishments'), apiFetch('/stores'), loadProductsWithDeviceCache(false), apiFetch('/separation-list')]);
     setRows(r);
+    setSeparationItems(Array.isArray(separation?.items) ? separation.items : []);
     setStores(s);
     setProducts(p);
     if (s.length) {
@@ -148,7 +151,12 @@ export const ReplenishmentPage: React.FC = () => {
       if (product) {
         setForm((f) => ({ ...f, product_id: String(product.id) }));
         if (!selectedIds.includes(product.id)) setSelectedIds((prev) => [...prev, product.id]);
-        toast('ok', `Produto identificado: ${product.name}`);
+        const result = await apiFetch('/separation-list/items', {
+          method: 'POST',
+          body: JSON.stringify({ product_id: product.id }),
+        });
+        setSeparationItems(Array.isArray(result?.items) ? result.items : []);
+        toast('ok', result?.duplicate ? 'Esse produto já está na lista de separação.' : `Adicionado à separação: ${product.name}`);
       } else {
         toast('err', `Produto com EAN ${ean} não encontrado no catálogo.`);
       }
@@ -156,6 +164,39 @@ export const ReplenishmentPage: React.FC = () => {
       toast('err', err.message || `Produto com EAN ${ean} não encontrado no catálogo.`);
     }
   };
+
+  const updateSeparationStatus = async (productId: number, status: 'pending' | 'separated' | 'missing') => {
+    setSavingSeparation(true);
+    try {
+      const result = await apiFetch(`/separation-list/items/${productId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      setSeparationItems(Array.isArray(result?.items) ? result.items : []);
+    } catch (err: any) {
+      toast('err', err.message || 'Não foi possível atualizar a separação.');
+    } finally {
+      setSavingSeparation(false);
+    }
+  };
+
+  const clearSeparationList = async () => {
+    if (!window.confirm('Deseja limpar a lista de separação?')) return;
+    try {
+      const result = await apiFetch('/separation-list', { method: 'DELETE' });
+      setSeparationItems(Array.isArray(result?.items) ? result.items : []);
+      toast('ok', 'Lista de separação limpa.');
+    } catch (err: any) {
+      toast('err', err.message || 'Não foi possível limpar a lista.');
+    }
+  };
+
+  const separatedCount = separationItems.filter((item) => item.status === 'separated').length;
+  const missingCount = separationItems.filter((item) => item.status === 'missing').length;
+  const pendingCount = separationItems.filter((item) => item.status === 'pending').length;
+  const separationProgress = separationItems.length
+    ? Math.round(((separatedCount + missingCount) / separationItems.length) * 100)
+    : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -185,6 +226,59 @@ export const ReplenishmentPage: React.FC = () => {
           <Barcode className="w-4 h-4" /> Ler Código de Barras
         </button>
       </div>
+
+      {/* Checklist de separação: não movimenta estoque nem registra abastecimento */}
+      <section className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="font-bold text-sm text-slate-900 flex items-center gap-2">
+              <ClipboardList className="w-4 h-4 text-emerald-600" /> Separação
+            </div>
+            <p className="text-xs text-slate-500 mt-1">Leia os EANs para montar a lista e marque cada produto conforme for pegando no estoque.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-600">{separationItems.length} produto(s)</span>
+            <button type="button" onClick={clearSeparationList} disabled={!separationItems.length} className="px-3 py-2 rounded-lg border text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1">
+              <Trash2 className="w-3.5 h-3.5" /> Limpar lista
+            </button>
+          </div>
+        </div>
+
+        {separationItems.length > 0 ? (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-emerald-50 p-3"><div className="text-lg font-extrabold text-emerald-700">{separatedCount}</div><div className="text-[11px] font-semibold text-emerald-700">Separados</div></div>
+              <div className="rounded-xl bg-red-50 p-3"><div className="text-lg font-extrabold text-red-700">{missingCount}</div><div className="text-[11px] font-semibold text-red-700">Em falta</div></div>
+              <div className="rounded-xl bg-slate-100 p-3"><div className="text-lg font-extrabold text-slate-700">{pendingCount}</div><div className="text-[11px] font-semibold text-slate-600">Pendentes</div></div>
+            </div>
+            <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${separationProgress}%` }} /></div>
+            <div className="space-y-2">
+              {separationItems.map((item) => (
+                <div key={item.product_id} className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-800">{item.product_name}</div>
+                    <div className="text-xs text-slate-500">{item.brand_name || 'Sem marca'} {item.ean ? `• EAN ${item.ean}` : ''}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" disabled={savingSeparation} onClick={() => updateSeparationStatus(item.product_id, 'separated')} className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1 border ${item.status === 'separated' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-200 text-emerald-700 hover:bg-emerald-50'}`}>
+                      <CheckCircle2 className="w-3.5 h-3.5" /> X Separado
+                    </button>
+                    <button type="button" disabled={savingSeparation} onClick={() => updateSeparationStatus(item.product_id, 'missing')} className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1 border ${item.status === 'missing' ? 'bg-red-600 border-red-600 text-white' : 'bg-white border-red-200 text-red-700 hover:bg-red-50'}`}>
+                      <CircleAlert className="w-3.5 h-3.5" /> Falta
+                    </button>
+                    {item.status !== 'pending' && <button type="button" disabled={savingSeparation} onClick={() => updateSeparationStatus(item.product_id, 'pending')} className="px-2 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100" title="Voltar para pendente">Desfazer</button>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="text-xs text-slate-500">Conferência: {separatedCount + missingCount} de {separationItems.length} itens ({separationProgress}%). A lista fica salva na sua conta.</div>
+          </>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+            Nenhum produto na lista. Use <strong>Ler Código de Barras</strong> para adicionar produtos à separação.
+          </div>
+        )}
+      </section>
 
       {/* Quick Product Selection -> Telegram Text or PDF */}
       <div className="bg-white p-5 rounded-2xl border border-blue-200 shadow-xs space-y-4">
