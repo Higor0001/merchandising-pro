@@ -12,15 +12,66 @@ interface BarcodeScannerModalProps {
 
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose, onDetected }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
   const onCloseRef = useRef(onClose);
   const onDetectedRef = useRef(onDetected);
   const [manualEan, setManualEan] = useState('');
+  const [beepEnabled, setBeepEnabled] = useState(false);
   const [continuousScanning, setContinuousScanning] = useState(false);
   const continuousScanningRef = useRef(false);
   const [cameraError, setCameraError] = useState('');
   const [manualError, setManualError] = useState('');
   const [useFallbackLib, setUseFallbackLib] = useState(false);
   const readerDomId = useId().replace(/:/g, '_');
+
+  const playBeep = () => {
+    const context = audioContextRef.current;
+    if (!context || context.state !== 'running') return;
+    try {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const startAt = context.currentTime;
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(880, startAt);
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(0.2, startAt + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.2);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 0.21);
+    } catch {
+      // O som não pode interromper a leitura do código.
+    }
+  };
+
+  const activateBeep = async () => {
+    try {
+      let context = audioContextRef.current;
+      if (!context || context.state === 'closed') {
+        context = new window.AudioContext();
+        audioContextRef.current = context;
+      }
+      await context.resume();
+      if (context.state === 'running') {
+        setBeepEnabled(true);
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const startAt = context.currentTime;
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(880, startAt);
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.exponentialRampToValueAtTime(0.2, startAt + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.2);
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start(startAt);
+        oscillator.stop(startAt + 0.21);
+      }
+    } catch {
+      setBeepEnabled(false);
+    }
+  };
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -31,6 +82,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     if (!open) return;
 
     setCameraError('');
+    setBeepEnabled(false);
     setContinuousScanning(false);
     continuousScanningRef.current = false;
     const hasNativeDetector = typeof window !== 'undefined' && 'BarcodeDetector' in window;
@@ -40,35 +92,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     let stream: MediaStream | null = null;
     let rafId = 0;
     let html5Scanner: Html5Qrcode | null = null;
-    let audioContext: AudioContext | null = null;
-    try {
-      const AudioContextConstructor = window.AudioContext;
-      if (AudioContextConstructor) {
-        audioContext = new AudioContextConstructor();
-        void audioContext.resume().catch(() => {});
-      }
-    } catch {
-      // Áudio indisponível: a leitura continua funcionando normalmente.
-    }
-    const playBeep = () => {
-      if (!audioContext || audioContext.state === 'closed') return;
-      try {
-        if (audioContext.state === 'suspended') void audioContext.resume();
-        const oscillator = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        oscillator.type = 'sine';
-        oscillator.frequency.setValueAtTime(880, audioContext.currentTime);
-        gain.gain.setValueAtTime(0.0001, audioContext.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.18, audioContext.currentTime + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 0.13);
-        oscillator.connect(gain);
-        gain.connect(audioContext.destination);
-        oscillator.start();
-        oscillator.stop(audioContext.currentTime + 0.14);
-      } catch {
-        // Falha no bip não deve interromper o scanner.
-      }
-    };
     let lastEmittedCode = '';
     let missedFrames = 0;
     const registerMiss = () => {
@@ -211,8 +234,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       active = false;
       if (rafId) cancelAnimationFrame(rafId);
       if (stream) stream.getTracks().forEach((t) => t.stop());
-      if (audioContext && audioContext.state !== 'closed') {
-        void audioContext.close().catch(() => {});
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        void audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
       }
       if (html5Scanner) {
         html5Scanner
@@ -262,7 +286,16 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           </div>
         )}
 
-        <div className="flex items-center gap-2 text-xs text-slate-500"><ScanLine className="w-4 h-4 shrink-0" /> Leia o código de barras inteiro, com boa iluminação e sem inclinar a embalagem.</div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-slate-500"><ScanLine className="w-4 h-4 shrink-0" /> Leia o código de barras inteiro, com boa iluminação e sem inclinar a embalagem.</div>
+          <button
+            type="button"
+            onClick={() => { void activateBeep(); }}
+            className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${beepEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}
+          >
+            {beepEnabled ? 'Bip ativado' : 'Ativar / testar bip'}
+          </button>
+        </div>
 
         <label className="flex items-center gap-2 text-sm text-slate-700 select-none">
           <input
