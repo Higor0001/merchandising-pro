@@ -57,7 +57,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         const detector = new window.BarcodeDetector({ formats });
         let lastCode = '';
         let stableFrames = 0;
-        // Recorta exatamente a moldura visível, considerando o object-fit: contain.
+        // Recorta exatamente a moldura visível, considerando o object-fit: cover.
         const scanCanvas = document.createElement('canvas');
         const scanContext = scanCanvas.getContext('2d');
         const scanLoop = async () => {
@@ -65,7 +65,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           try {
             const video = videoRef.current;
             const bounds = video.getBoundingClientRect();
-            const scale = Math.min(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
+            const scale = Math.max(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
             const renderedWidth = video.videoWidth * scale;
             const renderedHeight = video.videoHeight * scale;
             const offsetX = (bounds.width - renderedWidth) / 2;
@@ -203,7 +203,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           </div>
         ) : (
           <div className="relative rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px]">
-            <video ref={videoRef} className="w-full h-full object-contain" muted playsInline />
+            <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
             <div className="absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
             <div className="absolute bottom-2 left-0 right-0 text-center text-xs text-white drop-shadow">Centralize o código dentro da moldura</div>
           </div>
