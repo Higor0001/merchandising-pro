@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Barcode, Camera, X, ScanLine } from 'lucide-react';
 import { isValidProductGtin } from '../services/productCatalogCache';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
@@ -177,7 +178,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
 
   if (!open) return null;
 
-  return (
+  return createPortal((
     <div className="fixed inset-0 z-[100] bg-slate-950/90 flex items-center justify-center overflow-hidden" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))', paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))', paddingLeft: '0.75rem', paddingRight: '0.75rem' }}>
       <div className="bg-white rounded-2xl w-full max-w-lg max-h-[calc(100dvh-1rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-hidden p-3 sm:p-5 space-y-2 shadow-2xl">
         <div className="flex items-center justify-between">
@@ -238,5 +239,5 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         {manualError && <p className="text-xs text-red-600" role="alert">{manualError}</p>}
       </div>
     </div>
-  );
+  ), document.body);
 };
