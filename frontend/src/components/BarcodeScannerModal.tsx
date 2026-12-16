@@ -15,6 +15,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   const onCloseRef = useRef(onClose);
   const onDetectedRef = useRef(onDetected);
   const [manualEan, setManualEan] = useState('');
+  const [continuousScanning, setContinuousScanning] = useState(false);
+  const continuousScanningRef = useRef(false);
   const [cameraError, setCameraError] = useState('');
   const [manualError, setManualError] = useState('');
   const [useFallbackLib, setUseFallbackLib] = useState(false);
@@ -29,6 +31,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     if (!open) return;
 
     setCameraError('');
+    setContinuousScanning(false);
+    continuousScanningRef.current = false;
     const hasNativeDetector = typeof window !== 'undefined' && 'BarcodeDetector' in window;
     setUseFallbackLib(!hasNativeDetector);
 
@@ -41,6 +45,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     const registerMiss = () => {
       missedFrames += 1;
       if (missedFrames >= 6) lastEmittedCode = '';
+    };
+    const emitDetected = (code: string) => {
+      onDetectedRef.current(code);
+      if (!continuousScanningRef.current) onCloseRef.current();
     };
 
     async function startNative() {
@@ -97,7 +105,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
               lastCode = code;
               if (stableFrames >= 2 && code !== lastEmittedCode) {
                 lastEmittedCode = code;
-                onDetectedRef.current(code);
+                emitDetected(code);
                 stableFrames = 0;
               }
             } else {
@@ -148,7 +156,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             missedFrames = 0;
             if (code !== lastEmittedCode) {
               lastEmittedCode = code;
-              onDetectedRef.current(code);
+              emitDetected(code);
             }
           },
           () => {
@@ -222,6 +230,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         )}
 
         <div className="flex items-center gap-2 text-xs text-slate-500"><ScanLine className="w-4 h-4 shrink-0" /> Leia o código de barras inteiro, com boa iluminação e sem inclinar a embalagem.</div>
+
+        <label className="flex items-center gap-2 text-sm text-slate-700 select-none">
+          <input
+            type="checkbox"
+            checked={continuousScanning}
+            onChange={(e) => {
+              continuousScanningRef.current = e.target.checked;
+              setContinuousScanning(e.target.checked);
+            }}
+            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+          />
+          <span>Manter câmera aberta para leitura contínua</span>
+        </label>
 
         <form
           onSubmit={(e) => {
