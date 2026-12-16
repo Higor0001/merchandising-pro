@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Barcode, Camera, X } from 'lucide-react';
+import { Barcode, Camera, X, ScanLine } from 'lucide-react';
+import { isValidProductGtin } from '../services/productCatalogCache';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 
 interface BarcodeScannerModalProps {
@@ -14,6 +15,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   const onDetectedRef = useRef(onDetected);
   const [manualEan, setManualEan] = useState('');
   const [cameraError, setCameraError] = useState('');
+  const [manualError, setManualError] = useState('');
   const [useFallbackLib, setUseFallbackLib] = useState(false);
   const readerDomId = useId().replace(/:/g, '_');
 
@@ -36,7 +38,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
 
     async function startNative() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } } });
         if (!active) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -45,17 +47,33 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
+        // Usa apenas formatos de produto com GTIN e valida o dígito verificador.
         // @ts-ignore - BarcodeDetector API disponível em Chromium
-        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'upc_a', 'upc_e'] });
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        const formats = ['ean_13', 'ean_8', 'upc_a'].filter((format) => supported.includes(format));
+        if (!formats.length) throw new Error('Formatos EAN não suportados');
+        // @ts-ignore - BarcodeDetector API disponível em Chromium
+        const detector = new window.BarcodeDetector({ formats });
+        let lastCode = '';
+        let stableFrames = 0;
         const scanLoop = async () => {
           if (!active || !videoRef.current) return;
           try {
             const codes = await detector.detect(videoRef.current);
-            if (codes.length > 0 && codes[0].rawValue) {
-              active = false;
-              onDetectedRef.current(codes[0].rawValue);
-              onCloseRef.current();
-              return;
+            const raw = codes[0]?.rawValue || '';
+            const code = raw.replace(/\D/g, '');
+            if (isValidProductGtin(code)) {
+              stableFrames = code === lastCode ? stableFrames + 1 : 1;
+              lastCode = code;
+              if (stableFrames >= 2) {
+                active = false;
+                onDetectedRef.current(code);
+                onCloseRef.current();
+                return;
+              }
+            } else {
+              lastCode = '';
+              stableFrames = 0;
             }
           } catch {
             // ignore frame errors
@@ -64,7 +82,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         };
         rafId = requestAnimationFrame(scanLoop);
       } catch {
-        if (active) setCameraError('Câmera indisponível neste dispositivo. Digite o código EAN abaixo.');
+        if (active) {
+          setUseFallbackLib(true);
+          void startFallback();
+        }
       }
     }
 
@@ -81,18 +102,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           formatsToSupport: [
             Html5QrcodeSupportedFormats.EAN_13,
             Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.CODE_128,
             Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
           ],
         });
         await html5Scanner.start(
           { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 250, height: 110 } },
+          { fps: 15, aspectRatio: 1.7777778, disableFlip: true, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, qrbox: (viewfinderWidth, viewfinderHeight) => ({ width: Math.min(Math.floor(viewfinderWidth * 0.9), 420), height: Math.min(Math.max(90, Math.floor(viewfinderHeight * 0.28)), 150) }) },
           (decodedText) => {
             if (!active || !decodedText) return;
+            const code = decodedText.replace(/\D/g, '');
+            if (!isValidProductGtin(code)) return;
             active = false;
-            onDetectedRef.current(decodedText);
+            onDetectedRef.current(code);
             onCloseRef.current();
           },
           () => {
@@ -104,8 +125,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       }
     }
 
-    if (hasNativeDetector) void startNative();
-    else void startFallback();
+    if (hasNativeDetector) {
+      void startNative().catch(() => {
+        if (active) {
+          setUseFallbackLib(true);
+          void startFallback();
+        }
+      });
+    } else void startFallback();
 
     return () => {
       active = false;
@@ -129,8 +156,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+    <div className="fixed inset-0 z-[100] bg-slate-950/80 flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain" style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))', paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+      <div className="bg-white rounded-2xl w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-4 sm:p-5 space-y-3 shadow-2xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-slate-800">
             <Barcode className="w-5 h-5 text-blue-600" />
@@ -147,23 +174,30 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             <span>{cameraError}</span>
           </div>
         ) : useFallbackLib ? (
-          <div className="rounded-xl overflow-hidden bg-black min-h-[200px]">
-            <div id={`barcode-reader-${readerDomId}`} className="w-full" />
+          <div className="rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px] flex items-center justify-center relative">
+            <div id={`barcode-reader-${readerDomId}`} className="w-full max-h-full" />
+            <div className="pointer-events-none absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
           </div>
         ) : (
-          <div className="relative rounded-xl overflow-hidden bg-black aspect-video">
+          <div className="relative rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px]">
             <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
-            <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 h-0.5 bg-red-500/80 shadow" />
+            <div className="absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
+            <div className="absolute bottom-2 left-0 right-0 text-center text-xs text-white drop-shadow">Centralize o código dentro da moldura</div>
           </div>
         )}
+
+        <div className="flex items-center gap-2 text-xs text-slate-500"><ScanLine className="w-4 h-4 shrink-0" /> Leia o código de barras inteiro, com boa iluminação e sem inclinar a embalagem.</div>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (manualEan.trim()) {
-              onDetected(manualEan.trim());
+            const code = manualEan.replace(/\D/g, '');
+            if (isValidProductGtin(code)) {
+              onDetected(code);
               setManualEan('');
               onClose();
+            } else {
+              setManualError('EAN inválido. Confira os dígitos e tente novamente.');
             }
           }}
           className="flex gap-2"
@@ -171,7 +205,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           <input
             type="text"
             value={manualEan}
-            onChange={(e) => setManualEan(e.target.value)}
+            onChange={(e) => { setManualEan(e.target.value); setManualError(''); }}
             placeholder="Ou digite o EAN (ex: 7891000100101)"
             className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
@@ -179,6 +213,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             Buscar
           </button>
         </form>
+        {manualError && <p className="text-xs text-red-600" role="alert">{manualError}</p>}
       </div>
     </div>
   );
