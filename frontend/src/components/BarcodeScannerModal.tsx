@@ -197,12 +197,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             <span>{cameraError}</span>
           </div>
         ) : useFallbackLib ? (
-          <div className="rounded-xl overflow-hidden bg-black h-[min(32dvh,260px)] min-h-[120px] flex items-center justify-center relative">
+          <div className="rounded-xl overflow-hidden bg-black h-[min(34dvh,280px)] min-h-[160px] aspect-video flex items-center justify-center relative">
             <div id={`barcode-reader-${readerDomId}`} className="w-full max-h-full" />
             <div className="pointer-events-none absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
           </div>
         ) : (
-          <div className="relative rounded-xl overflow-hidden bg-black h-[min(32dvh,260px)] min-h-[120px]">
+          <div className="relative rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px]">
             <video ref={videoRef} className="w-full h-full object-contain" muted playsInline />
             <div className="absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
             <div className="absolute bottom-2 left-0 right-0 text-center text-xs text-white drop-shadow">Centralize o código dentro da moldura</div>
