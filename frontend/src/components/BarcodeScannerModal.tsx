@@ -8,8 +8,12 @@ interface BarcodeScannerModalProps {
   onDetected: (ean: string) => void;
 }
 
+const SCAN_WIDTH_RATIO = 0.84;
+const SCAN_HEIGHT_RATIO = 0.30;
+
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose, onDetected }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const nativeFrameRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const onDetectedRef = useRef(onDetected);
   const [manualEan, setManualEan] = useState('');
@@ -33,35 +37,90 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     let stream: MediaStream | null = null;
     let rafId = 0;
     let html5Scanner: Html5Qrcode | null = null;
+    let scanning = false;
 
     async function startNative() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        });
         if (!active) {
-          stream.getTracks().forEach((t) => t.stop());
+          stream.getTracks().forEach((track) => track.stop());
           return;
         }
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-        }
-        // @ts-ignore - BarcodeDetector API disponível em Chromium
-        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'upc_a', 'upc_e'] });
+
+        const video = videoRef.current;
+        if (!video) throw new Error('Área de vídeo não encontrada.');
+
+        video.srcObject = stream;
+        await video.play();
+
+        // @ts-ignore - BarcodeDetector é suportado em navegadores Chromium compatíveis.
+        const detector = new window.BarcodeDetector({
+          formats: ['ean_13', 'ean_8', 'code_128', 'upc_a', 'upc_e'],
+        });
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        if (!context) throw new Error('Não foi possível preparar a área de leitura.');
+
         const scanLoop = async () => {
-          if (!active || !videoRef.current) return;
-          try {
-            const codes = await detector.detect(videoRef.current);
-            if (codes.length > 0 && codes[0].rawValue) {
-              active = false;
-              onDetectedRef.current(codes[0].rawValue);
-              onCloseRef.current();
-              return;
+          if (!active || !videoRef.current || !nativeFrameRef.current) return;
+
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !scanning) {
+            scanning = true;
+            try {
+              const frame = nativeFrameRef.current.getBoundingClientRect();
+              const videoWidth = video.videoWidth;
+              const videoHeight = video.videoHeight;
+
+              if (frame.width > 0 && frame.height > 0 && videoWidth > 0 && videoHeight > 0) {
+                // Converte a área visível do retângulo para coordenadas reais do vídeo
+                // considerando o object-fit: cover. Assim o detector nunca analisa as bordas.
+                const scale = Math.max(frame.width / videoWidth, frame.height / videoHeight);
+                const renderedWidth = videoWidth * scale;
+                const renderedHeight = videoHeight * scale;
+                const offsetX = (renderedWidth - frame.width) / 2;
+                const offsetY = (renderedHeight - frame.height) / 2;
+
+                const scanWidth = frame.width * SCAN_WIDTH_RATIO;
+                const scanHeight = frame.height * SCAN_HEIGHT_RATIO;
+                const displayX = (frame.width - scanWidth) / 2;
+                const displayY = (frame.height - scanHeight) / 2;
+
+                const sx = Math.max(0, (displayX + offsetX) / scale);
+                const sy = Math.max(0, (displayY + offsetY) / scale);
+                const sw = Math.min(videoWidth - sx, scanWidth / scale);
+                const sh = Math.min(videoHeight - sy, scanHeight / scale);
+
+                if (sw > 0 && sh > 0) {
+                  canvas.width = Math.max(1, Math.round(sw));
+                  canvas.height = Math.max(1, Math.round(sh));
+                  context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+                  const codes = await detector.detect(canvas);
+                  const match = codes.find((code: { rawValue?: string }) => code.rawValue);
+                  if (match?.rawValue && active) {
+                    active = false;
+                    onDetectedRef.current(match.rawValue);
+                    onCloseRef.current();
+                    return;
+                  }
+                }
+              }
+            } catch {
+              // Ignora frames sem leitura e tenta novamente no próximo quadro.
+            } finally {
+              scanning = false;
             }
-          } catch {
-            // ignore frame errors
           }
+
           if (active) rafId = requestAnimationFrame(scanLoop);
         };
+
         rafId = requestAnimationFrame(scanLoop);
       } catch {
         if (active) setCameraError('Câmera indisponível neste dispositivo. Digite o código EAN abaixo.');
@@ -69,11 +128,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     }
 
     async function startFallback() {
-      // Aguarda o div do leitor montar no DOM
-      await new Promise((r) => setTimeout(r, 80));
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Este navegador não permite acesso à câmera. Digite o código EAN abaixo.');
+        return;
+      }
+
+      // Aguarda o elemento de vídeo do leitor existir no DOM.
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
       if (!active) return;
-      const el = document.getElementById(`barcode-reader-${readerDomId}`);
-      if (!el) return;
 
       try {
         html5Scanner = new Html5Qrcode(`barcode-reader-${readerDomId}`, {
@@ -86,9 +148,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             Html5QrcodeSupportedFormats.UPC_E,
           ],
         });
+
         await html5Scanner.start(
           { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 250, height: 110 } },
+          {
+            fps: 12,
+            qrbox: (viewfinderWidth, viewfinderHeight) => ({
+              width: Math.round(viewfinderWidth * SCAN_WIDTH_RATIO),
+              height: Math.round(viewfinderHeight * SCAN_HEIGHT_RATIO),
+            }),
+            aspectRatio: 16 / 9,
+            disableFlip: true,
+          },
           (decodedText) => {
             if (!active || !decodedText) return;
             active = false;
@@ -96,11 +167,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             onCloseRef.current();
           },
           () => {
-            // ignore per-frame scan misses
+            // Falha de leitura em um frame é normal; continua tentando.
           }
         );
       } catch {
-        if (active) setCameraError('Câmera indisponível neste navegador. Digite o código EAN abaixo.');
+        if (active) setCameraError('Não foi possível iniciar a câmera. Verifique a permissão e tente novamente.');
       }
     }
 
@@ -110,58 +181,81 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     return () => {
       active = false;
       if (rafId) cancelAnimationFrame(rafId);
-      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream?.getTracks().forEach((track) => track.stop());
       if (html5Scanner) {
-        html5Scanner
-          .stop()
-          .catch(() => {})
-          .finally(() => {
-            try {
-              html5Scanner?.clear();
-            } catch {
-              // ignore
-            }
-          });
+        void html5Scanner.stop().catch(() => {}).finally(() => {
+          try {
+            html5Scanner?.clear();
+          } catch {
+            // Ignora limpeza após desmontagem.
+          }
+        });
       }
     };
   }, [open, readerDomId]);
 
   if (!open) return null;
 
+  const scanGuide = (
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center" aria-hidden="true">
+      <div
+        className="relative rounded-lg border-2 border-white/90"
+        style={{ width: `${SCAN_WIDTH_RATIO * 100}%`, height: `${SCAN_HEIGHT_RATIO * 100}%`, boxShadow: '0 0 0 999px rgba(0,0,0,.22)' }}
+      >
+        <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 bg-green-400 shadow-[0_0_10px_rgba(74,222,128,1)]" />
+        <span className="absolute -top-6 left-0 rounded bg-black/65 px-2 py-1 text-[10px] font-bold tracking-wide text-green-300">
+          ÁREA DE LEITURA
+        </span>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-4">
+      <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-4 shadow-2xl sm:p-5">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-slate-800">
-            <Barcode className="w-5 h-5 text-blue-600" />
+            <Barcode className="h-5 w-5 text-blue-600" />
             <span>Leitor de Código de Barras (EAN)</span>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100">
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} aria-label="Fechar leitor" className="rounded-lg p-1.5 hover:bg-slate-100">
+            <X className="h-5 w-5" />
           </button>
         </div>
 
         {cameraError ? (
-          <div className="p-4 bg-amber-50 text-amber-800 rounded-xl text-sm flex items-center gap-2">
-            <Camera className="w-4 h-4 shrink-0" />
+          <div className="flex items-center gap-2 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+            <Camera className="h-4 w-4 shrink-0" />
             <span>{cameraError}</span>
           </div>
         ) : useFallbackLib ? (
-          <div className="rounded-xl overflow-hidden bg-black min-h-[200px]">
-            <div id={`barcode-reader-${readerDomId}`} className="w-full" />
+          <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+            <div id={`barcode-reader-${readerDomId}`} className="h-full w-full" />
+            {scanGuide}
           </div>
         ) : (
-          <div className="relative rounded-xl overflow-hidden bg-black aspect-video">
-            <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
-            <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 h-0.5 bg-red-500/80 shadow" />
+          <div ref={nativeFrameRef} className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+            <video
+              ref={videoRef}
+              className="absolute inset-0 h-full w-full object-cover"
+              muted
+              playsInline
+              autoPlay
+            />
+            {scanGuide}
           </div>
         )}
+
+        <p className="text-center text-xs text-slate-500">
+          Centralize o código de barras dentro do retângulo e sobre a linha verde. A leitura fica restrita a essa faixa.
+        </p>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (manualEan.trim()) {
-              onDetected(manualEan.trim());
+            const value = manualEan.trim();
+            if (value) {
+              onDetected(value);
               setManualEan('');
               onClose();
             }
@@ -170,12 +264,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         >
           <input
             type="text"
+            inputMode="numeric"
             value={manualEan}
-            onChange={(e) => setManualEan(e.target.value)}
-            placeholder="Ou digite o EAN (ex: 7891000100101)"
-            className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            onChange={(e) => setManualEan(e.target.value.replace(/\D/g, ''))}
+            placeholder="Ou digite o EAN"
+            className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700">
+          <button type="submit" className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
             Buscar
           </button>
         </form>
