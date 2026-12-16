@@ -260,7 +260,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           </div>
         )}
 
-        <style>{`@keyframes merch-scan-sweep { from { transform: translateY(0); } to { transform: translateY(calc(var(--scan-box-height, 100px) - 3px)); } }`}</style>
+        <style>{`@keyframes merch-scan-sweep { from { top: 0; } to { top: calc(100% - 3px); } }`}</style>
         <p className="text-center text-xs text-slate-500">
           Centralize o código dentro do retângulo. A linha verde percorre a área de leitura de cima para baixo e retorna.
         </p>
