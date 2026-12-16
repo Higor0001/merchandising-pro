@@ -99,6 +99,97 @@ router.post('/products', authorize('admin', 'supervisor'), async (req, res, next
   } catch (err) { next(err); }
 });
 
+// --- SEPARATION CHECKLIST (não altera estoque) ---
+router.get('/separation-list', async (req, res, next) => {
+  try {
+    const list = await (await col('separation_lists')).findOne(
+      { promoter_id: req.user.id },
+      { projection: { _id: 0, promoter_id: 0 } }
+    );
+    const items = list?.items ? Object.values(list.items) : [];
+    items.sort((a, b) => String(a.product_name).localeCompare(String(b.product_name), 'pt-BR'));
+    res.json({ items, updated_at: list?.updated_at || null });
+  } catch (err) { next(err); }
+});
+
+router.post('/separation-list/items', async (req, res, next) => {
+  try {
+    const productId = Number(req.body?.product_id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return res.status(400).json({ error: 'Produto inválido para separação.' });
+    }
+
+    const product = await (await col('products')).findOne({ id: productId, active: { $ne: 0 } });
+    if (!product) return res.status(404).json({ error: 'Produto não encontrado no catálogo.' });
+
+    const listCol = await col('separation_lists');
+    const current = await listCol.findOne({ promoter_id: req.user.id });
+    const key = String(productId);
+    const duplicate = Boolean(current?.items?.[key]);
+    if (!duplicate) {
+      const now = nowStr();
+      const item = {
+        product_id: product.id,
+        ean: product.ean || '',
+        sku: product.sku || '',
+        product_name: product.name,
+        brand_name: '',
+        status: 'pending',
+        scanned_at: now,
+        updated_at: now,
+      };
+      if (product.brand_id) {
+        const brand = await (await col('brands')).findOne({ id: product.brand_id });
+        item.brand_name = brand?.name || '';
+      }
+      await listCol.updateOne(
+        { promoter_id: req.user.id },
+        {
+          $set: { [`items.${key}`]: item, updated_at: now },
+          $setOnInsert: { promoter_id: req.user.id, created_at: now },
+        },
+        { upsert: true }
+      );
+    }
+
+    const list = await listCol.findOne({ promoter_id: req.user.id }, { projection: { _id: 0, promoter_id: 0 } });
+    const items = list?.items ? Object.values(list.items) : [];
+    items.sort((a, b) => String(a.product_name).localeCompare(String(b.product_name), 'pt-BR'));
+    res.status(duplicate ? 200 : 201).json({ items, duplicate });
+  } catch (err) { next(err); }
+});
+
+router.patch('/separation-list/items/:productId', async (req, res, next) => {
+  try {
+    const productId = Number(req.params.productId);
+    const status = String(req.body?.status || '');
+    if (!Number.isInteger(productId) || productId <= 0) return res.status(400).json({ error: 'Produto inválido.' });
+    if (!['pending', 'separated', 'missing'].includes(status)) {
+      return res.status(400).json({ error: 'Status de separação inválido.' });
+    }
+
+    const now = nowStr();
+    const key = String(productId);
+    const result = await (await col('separation_lists')).updateOne(
+      { promoter_id: req.user.id, [`items.${key}`]: { $exists: true } },
+      { $set: { [`items.${key}.status`]: status, [`items.${key}.updated_at`]: now, updated_at: now } }
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Produto não encontrado na sua lista de separação.' });
+
+    const list = await (await col('separation_lists')).findOne({ promoter_id: req.user.id }, { projection: { _id: 0, promoter_id: 0 } });
+    const items = list?.items ? Object.values(list.items) : [];
+    items.sort((a, b) => String(a.product_name).localeCompare(String(b.product_name), 'pt-BR'));
+    res.json({ items });
+  } catch (err) { next(err); }
+});
+
+router.delete('/separation-list', async (req, res, next) => {
+  try {
+    await (await col('separation_lists')).deleteOne({ promoter_id: req.user.id });
+    res.json({ items: [] });
+  } catch (err) { next(err); }
+});
+
 // --- REPLENISHMENTS ---
 router.get('/replenishments', async (req, res, next) => {
   try {
