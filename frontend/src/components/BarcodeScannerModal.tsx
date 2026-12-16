@@ -19,12 +19,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   const [manualEan, setManualEan] = useState('');
   const [cameraError, setCameraError] = useState('');
   const [useFallbackLib, setUseFallbackLib] = useState(false);
+  const [continuousMode, setContinuousMode] = useState(false);
+  const continuousModeRef = useRef(false);
   const readerDomId = useId().replace(/:/g, '_');
 
   useEffect(() => {
     onCloseRef.current = onClose;
     onDetectedRef.current = onDetected;
   }, [onClose, onDetected]);
+
+  useEffect(() => {
+    continuousModeRef.current = continuousMode;
+  }, [continuousMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +44,21 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     let rafId = 0;
     let html5Scanner: Html5Qrcode | null = null;
     let scanning = false;
+    let lastDetectedValue = '';
+    let lastDetectedAt = 0;
+    const handleDetection = (value: string) => {
+      if (!active || !value) return;
+      const now = Date.now();
+      // Evita cadastrar repetidamente o mesmo produto enquanto ele permanece na câmera.
+      if (value === lastDetectedValue && now - lastDetectedAt < 1400) return;
+      lastDetectedValue = value;
+      lastDetectedAt = now;
+      onDetectedRef.current(value);
+      if (!continuousModeRef.current) {
+        active = false;
+        onCloseRef.current();
+      }
+    };
 
     async function startNative() {
       try {
@@ -103,12 +124,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
                   context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
                   const codes = await detector.detect(canvas);
                   const match = codes.find((code: { rawValue?: string }) => code.rawValue);
-                  if (match?.rawValue && active) {
-                    active = false;
-                    onDetectedRef.current(match.rawValue);
-                    onCloseRef.current();
-                    return;
-                  }
+                  if (match?.rawValue && active) handleDetection(match.rawValue);
                 }
               }
             } catch {
@@ -162,9 +178,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           },
           (decodedText) => {
             if (!active || !decodedText) return;
-            active = false;
-            onDetectedRef.current(decodedText);
-            onCloseRef.current();
+            handleDetection(decodedText);
           },
           () => {
             // Falha de leitura em um frame é normal; continua tentando.
@@ -202,7 +216,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
         className="relative rounded-lg border-2 border-white/90"
         style={{ width: `${SCAN_WIDTH_RATIO * 100}%`, height: `${SCAN_HEIGHT_RATIO * 100}%`, boxShadow: '0 0 0 999px rgba(0,0,0,.22)' }}
       >
-        <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 bg-green-400 shadow-[0_0_10px_rgba(74,222,128,1)]" />
+        <div className="absolute inset-x-0 top-0 h-[3px] bg-green-400 shadow-[0_0_10px_2px_rgba(74,222,128,.85)]" style={{ animation: 'merch-scan-sweep 1.8s ease-in-out infinite alternate' }} />
         <span className="absolute -top-6 left-0 rounded bg-black/65 px-2 py-1 text-[10px] font-bold tracking-wide text-green-300">
           ÁREA DE LEITURA
         </span>
@@ -246,9 +260,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           </div>
         )}
 
+        <style>{`@keyframes merch-scan-sweep { from { transform: translateY(0); } to { transform: translateY(calc(var(--scan-box-height, 100px) - 3px)); } }`}</style>
         <p className="text-center text-xs text-slate-500">
-          Centralize o código de barras dentro do retângulo e sobre a linha verde. A leitura fica restrita a essa faixa.
+          Centralize o código dentro do retângulo. A linha verde percorre a área de leitura de cima para baixo e retorna.
         </p>
+        <button
+          type="button"
+          aria-pressed={continuousMode}
+          onClick={() => setContinuousMode((enabled) => !enabled)}
+          className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors ${continuousMode ? 'bg-green-600 text-white hover:bg-green-700' : 'border border-green-600 bg-green-50 text-green-700 hover:bg-green-100'}`}
+        >
+          <span className={`h-2 w-2 rounded-full ${continuousMode ? 'animate-pulse bg-white' : 'bg-green-600'}`} />
+          {continuousMode ? 'Leitura contínua ativada — tocar para parar' : 'Ativar leitura contínua'}
+        </button>
 
         <form
           onSubmit={(e) => {
