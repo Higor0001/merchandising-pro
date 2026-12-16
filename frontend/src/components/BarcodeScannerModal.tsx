@@ -40,6 +40,35 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     let stream: MediaStream | null = null;
     let rafId = 0;
     let html5Scanner: Html5Qrcode | null = null;
+    let audioContext: AudioContext | null = null;
+    try {
+      const AudioContextConstructor = window.AudioContext;
+      if (AudioContextConstructor) {
+        audioContext = new AudioContextConstructor();
+        void audioContext.resume().catch(() => {});
+      }
+    } catch {
+      // Áudio indisponível: a leitura continua funcionando normalmente.
+    }
+    const playBeep = () => {
+      if (!audioContext || audioContext.state === 'closed') return;
+      try {
+        if (audioContext.state === 'suspended') void audioContext.resume();
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(880, audioContext.currentTime);
+        gain.gain.setValueAtTime(0.0001, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.18, audioContext.currentTime + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 0.13);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + 0.14);
+      } catch {
+        // Falha no bip não deve interromper o scanner.
+      }
+    };
     let lastEmittedCode = '';
     let missedFrames = 0;
     const registerMiss = () => {
@@ -47,6 +76,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       if (missedFrames >= 6) lastEmittedCode = '';
     };
     const emitDetected = (code: string) => {
+      playBeep();
       onDetectedRef.current(code);
       if (!continuousScanningRef.current) onCloseRef.current();
     };
@@ -181,6 +211,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       active = false;
       if (rafId) cancelAnimationFrame(rafId);
       if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (audioContext && audioContext.state !== 'closed') {
+        void audioContext.close().catch(() => {});
+      }
       if (html5Scanner) {
         html5Scanner
           .stop()
