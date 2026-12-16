@@ -24,7 +24,7 @@ export interface CachedProduct {
 }
 
 export function normalizeProductGtin(value: string): string {
-  return String(value || '').replace(/\\D/g, '');
+  return String(value || '').replace(/\D/g, '');
 }
 
 export function isValidProductGtin(value: string): boolean {
