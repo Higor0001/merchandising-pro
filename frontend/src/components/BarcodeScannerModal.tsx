@@ -235,8 +235,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
       if (rafId) cancelAnimationFrame(rafId);
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-        void audioContextRef.current.close().catch(() => {});
+        const contextToClose = audioContextRef.current;
         audioContextRef.current = null;
+        // Dá tempo para o último bip terminar antes de encerrar o contexto.
+        window.setTimeout(() => {
+          if (contextToClose.state !== 'closed') {
+            void contextToClose.close().catch(() => {});
+          }
+        }, 300);
       }
       if (html5Scanner) {
         html5Scanner
