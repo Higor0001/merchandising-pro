@@ -36,6 +36,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     let stream: MediaStream | null = null;
     let rafId = 0;
     let html5Scanner: Html5Qrcode | null = null;
+    let lastEmittedCode = '';
+    let missedFrames = 0;
+    const registerMiss = () => {
+      missedFrames += 1;
+      if (missedFrames >= 6) lastEmittedCode = '';
+    };
 
     async function startNative() {
       try {
@@ -86,15 +92,16 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             const raw = codes[0]?.rawValue || '';
             const code = raw.replace(/\D/g, '');
             if (isValidProductGtin(code)) {
+              missedFrames = 0;
               stableFrames = code === lastCode ? stableFrames + 1 : 1;
               lastCode = code;
-              if (stableFrames >= 2) {
-                active = false;
+              if (stableFrames >= 2 && code !== lastEmittedCode) {
+                lastEmittedCode = code;
                 onDetectedRef.current(code);
-                onCloseRef.current();
-                return;
+                stableFrames = 0;
               }
             } else {
+              registerMiss();
               lastCode = '';
               stableFrames = 0;
             }
@@ -134,13 +141,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
           (decodedText) => {
             if (!active || !decodedText) return;
             const code = decodedText.replace(/\D/g, '');
-            if (!isValidProductGtin(code)) return;
-            active = false;
-            onDetectedRef.current(code);
-            onCloseRef.current();
+            if (!isValidProductGtin(code)) {
+              registerMiss();
+              return;
+            }
+            missedFrames = 0;
+            if (code !== lastEmittedCode) {
+              lastEmittedCode = code;
+              onDetectedRef.current(code);
+            }
           },
           () => {
-            // ignore per-frame scan misses
+            registerMiss();
           }
         );
       } catch {
