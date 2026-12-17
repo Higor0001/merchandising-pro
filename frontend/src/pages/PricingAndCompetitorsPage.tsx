@@ -60,17 +60,37 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
       toast('err', 'Bipe pelo menos um produto antes de gerar as etiquetas.');
       return;
     }
-    const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
+    const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>\"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[ch]!));
+    const barcodeSvg = (raw: string) => {
+      const code = String(raw || '').replace(/\\D/g, '');
+      const L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+      const G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'];
+      const R = ['1110010','1100110','1101100','1000010','1011100','1001110','1010000','1000100','1001000','1110100'];
+      const P = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+      let bits = '';
+      if (code.length === 12 || code.length === 13) {
+        const d = code.length === 12 ? '0' + code : code; const first = Number(d[0]); bits='101';
+        for(let i=1;i<=6;i++) bits += P[first][i-1]==='L' ? L[Number(d[i])] : G[Number(d[i])];
+        bits += '01010'; for(let i=7;i<=12;i++) bits += R[Number(d[i])]; bits += '101';
+      } else if (code.length === 8) {
+        bits='101'; for(let i=0;i<4;i++) bits += L[Number(code[i])]; bits += '01010'; for(let i=4;i<8;i++) bits += R[Number(code[i])]; bits += '101';
+      } else if (code.length === 14) {
+        const W=['NNWWN','WNNNW','NWNNW','NNWNW','WN NNW'.replace(/ /g,''),'NWNWN','NNNWW','WNNWN','NWNWW','NNWW W'.replace(/ /g,'')];
+        bits='1010'; for(let i=0;i<14;i+=2){ const b=W[Number(code[i])], s=W[Number(code[i+1])]; for(let j=0;j<5;j++) bits += (b[j]==='W'?'11':'1') + (s[j]==='W'?'00':'0'); } bits += '1101';
+      } else return '<div class=\"invalid\">EAN/GTIN não suportado: '+escapeHtml(code)+'</div>';
+      let rects=''; for(let i=0;i<bits.length;i++) if(bits[i]==='1') rects += '<rect x=\"'+i+'\" y=\"0\" width=\"1\" height=\"42\"/>';
+      return '<svg class=\"barcode\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 '+bits.length+' 48\" preserveAspectRatio=\"none\">'+rects+'</svg>';
+    };
     const labels = scannedPriceProducts.map((p) => {
-      const price = Number(p.system_price || 0);
-      return `<article class="label"><div class="name">${escapeHtml(p.name)}</div>${p.weight ? `<div class="weight">${escapeHtml(p.weight)}</div>` : ''}<div class="price">R$ ${price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="ean">EAN: ${escapeHtml(p.ean)} ${p.sku ? `• SKU: ${escapeHtml(p.sku)}` : ''}</div></article>`;
+      const code = String(p.ean || '').replace(/\\D/g, '');
+      return '<article class=\"label\"><div class=\"name\">'+escapeHtml(p.name)+'</div><div class=\"barcode-wrap\">'+barcodeSvg(code)+'</div><div class=\"ean\">'+escapeHtml(code)+'</div></article>';
     }).join('');
     const win = window.open('', '_blank');
     if (!win) {
       toast('err', 'Permita pop-ups para gerar o PDF.');
       return;
     }
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas de Preço</title><style>
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Códigos de Barras dos Produtos</title><style>
       @page{size:A4;margin:8mm}*{box-sizing:border-box}body{font:Arial,sans-serif;color:#111;margin:0}
       .sheet{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
       .label{height:55mm;border:1px solid #555;padding:4mm;display:flex;flex-direction:column;justify-content:space-between;break-inside:avoid;overflow:hidden}
@@ -105,7 +125,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
           <section className="bg-white p-4 rounded-2xl border border-blue-200 space-y-3">
             <div>
               <h2 className="font-bold text-slate-900">Impressão de etiquetas de preço</h2>
-              <p className="text-sm text-slate-500">Bipe vários produtos; depois gere um PDF A4 com uma etiqueta por produto. O preço utilizado é o preço de sistema do catálogo.</p>
+              <p className="text-sm text-slate-500">Bipe os produtos e gere um PDF com os códigos de barras para levar ao sistema da loja e imprimir as etiquetas por lá. Não inclui valores de preço.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setPriceScannerOpen(true)} disabled={products.length === 0} className="px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
