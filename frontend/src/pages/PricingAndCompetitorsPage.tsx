@@ -46,9 +46,10 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
         toast('err', `EAN ${ean} não encontrado no catálogo.`);
         return;
       }
-      setScannedPriceProducts((current) => current.some((p) => p.id === result.product!.id)
+      const scannedEan = String(ean || '').replace(/\\D/g, '');
+      setScannedPriceProducts((current) => current.some((p) => p.scannedEan === scannedEan)
         ? current
-        : [...current, result.product!]);
+        : [...current, { ...result.product!, scannedEan }]);
       toast('ok', `Bipado: ${result.product.name}`);
     } catch (err: any) {
       toast('err', err.message || 'Não foi possível localizar o produto.');
@@ -142,8 +143,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
               <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
                 {scannedPriceProducts.map((p) => (
                   <div key={p.id} className="py-2 flex items-center justify-between gap-3">
-                    <div className="min-w-0"><div className="font-semibold text-sm text-slate-800">{p.name}</div><div className="text-xs text-slate-500">EAN: {p.ean} • {p.weight || p.unit || 'Unidade'}</div></div>
-                    <div className="font-extrabold text-sm whitespace-nowrap">R$ {Number(p.system_price || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                    <div className="min-w-0"><div className="font-semibold text-sm text-slate-800">{p.name}</div><div className="text-xs text-slate-500">Código bipado: {p.scannedEan} • {p.weight || p.unit || 'Unidade'}</div></div>
                   </div>
                 ))}
               </div>
