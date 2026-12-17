@@ -15,7 +15,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [photo, setPhoto] = useState<File | null>(null);
   const [priceScannerOpen, setPriceScannerOpen] = useState(false);
-  const [scannedPriceProducts, setScannedPriceProducts] = useState<CachedProduct[]>([]);
+  const [scannedPriceProducts, setScannedPriceProducts] = useState<Array<CachedProduct & { scannedEan: string }>>([]);
   const [form, setForm] = useState({
     store_id: '',
     product_id: '',
@@ -82,7 +82,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
       return '<svg class=\"barcode\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 '+bits.length+' 48\" preserveAspectRatio=\"none\">'+rects+'</svg>';
     };
     const labels = scannedPriceProducts.map((p) => {
-      const code = String(p.ean || '').replace(/\\D/g, '');
+      const code = String(p.scannedEan || '').replace(/\\D/g, '');
       return '<article class=\"label\"><div class=\"name\">'+escapeHtml(p.name)+'</div><div class=\"barcode-wrap\">'+barcodeSvg(code)+'</div><div class=\"ean\">'+escapeHtml(code)+'</div></article>';
     }).join('');
     const win = window.open('', '_blank');
