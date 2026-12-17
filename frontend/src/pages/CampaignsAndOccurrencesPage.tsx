@@ -356,7 +356,7 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-extrabold text-slate-900">
-          {mode === 'rupturas' ? 'Gestão de Rupturas' : 'Ocorrências & Oportunidades Comerciais'}
+          Ocorrências & Oportunidades Comerciais
         </h1>
         <p className="text-sm text-slate-500">Registro com prioridade, foto, loja, data e status de resolução</p>
       </div>
@@ -382,7 +382,7 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
           onChange={(pid) => setOccForm({ ...occForm, product_id: pid })}
           onCatalogUpdated={setProducts}
           allowEmpty
-          emptyLabel={mode === 'rupturas' ? 'Selecione o produto em ruptura (ou pesquise/leia EAN)' : 'Produto relacionado (Opcional)'}
+          emptyLabel="Produto relacionado (Opcional)"
         />
         <textarea required placeholder="Descreva o problema ou oportunidade identificada no PDV..." value={occForm.description} onChange={(e) => setOccForm({ ...occForm, description: e.target.value })} className="w-full px-3 py-2 border rounded-xl text-sm" rows={2} />
         <div className="flex flex-wrap items-center justify-between gap-3">
