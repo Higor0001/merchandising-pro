@@ -88,6 +88,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   const [catalogRuptureScanOpen, setCatalogRuptureScanOpen] = useState(false);
   const [catalogRuptureScannedEans, setCatalogRuptureScannedEans] = useState<string[]>([]);
   const [catalogRuptureReviewOpen, setCatalogRuptureReviewOpen] = useState(false);
+  const [confirmedRuptureProducts, setConfirmedRuptureProducts] = useState<CachedProduct[]>([]);
 
   // Step 2: Selfie + Initial & Complementary Photo states (envio automático imediato)
   const [initialArea, setInitialArea] = useState('Corredor Principal');
@@ -630,7 +631,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
       fd.append('store_id', String(storeId));
       if (occForm.product_id) fd.append('product_id', occForm.product_id);
       fd.append('type', occForm.type);
-      fd.append('priority', occForm.priority);
+      if (occForm.type !== 'Ruptura') fd.append('priority', occForm.priority);
       fd.append('description', occForm.description);
       if (occPhoto) fd.append('photo', occPhoto);
       await apiFetch('/occurrences', { method: 'POST', body: fd });
@@ -1714,8 +1715,8 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                             <div className="text-xs font-bold text-slate-800">{p.name}</div>
                             <div className="text-[11px] text-slate-500">EAN: {p.ean} · SKU: {p.sku}</div>
                           </div>
-                          <button type="button" onClick={() => { setOccForm(prev => ({ ...prev, type: 'Ruptura', product_id: String(p.id), description: 'Ruptura confirmada manualmente após bipagem do catálogo.' })); setCatalogRuptureReviewOpen(false); notify('ok', 'Produto selecionado para registrar ruptura. Confira e envie o formulário abaixo.'); }} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-bold">
-                            Confirmar ruptura
+                          <button type="button" onClick={() => { setConfirmedRuptureProducts(prev => prev.some(item => item.id === p.id) ? prev : [...prev, p]); notify('ok', 'Ruptura confirmada: ' + p.name); }} disabled={confirmedRuptureProducts.some(item => item.id === p.id)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 disabled:bg-emerald-600 text-white text-[11px] font-bold">
+                            {confirmedRuptureProducts.some(item => item.id === p.id) ? 'Confirmada' : 'Confirmar ruptura'}
                           </button>
                         </div>
                       ))}
@@ -1750,13 +1751,13 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                         <option key={t}>{t}</option>
                       ))}
                     </select>
-                    <select
+                    {occForm.type !== 'Ruptura' && (                    <select
                       value={occForm.priority}
                       onChange={(e) => setOccForm({ ...occForm, priority: e.target.value })}
                       className="px-3 py-2 border rounded-xl text-sm"
                     >
                       {['Alta', 'Média', 'Baixa'].map((p) => <option key={p}>{p}</option>)}
-                    </select>
+                    </select>)}
                   </div>
                   <ProductSelector
                     products={products}
