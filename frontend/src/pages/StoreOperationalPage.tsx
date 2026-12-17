@@ -1714,7 +1714,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                             <div className="text-xs font-bold text-slate-800">{p.name}</div>
                             <div className="text-[11px] text-slate-500">EAN: {p.ean} · SKU: {p.sku}</div>
                           </div>
-                          <button type="button" onClick={() => { setOccForm(prev => ({ ...prev, type: 'Ruptura', product_id: String(p.id), description: 'Ruptura confirmada manualmente após bipagem do catálogo.' })); setCatalogRuptureReviewOpen(false); notify('Produto selecionado para registrar ruptura. Confira e envie o formulário abaixo.'); }} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-bold">
+                          <button type="button" onClick={() => { setOccForm(prev => ({ ...prev, type: 'Ruptura', product_id: String(p.id), description: 'Ruptura confirmada manualmente após bipagem do catálogo.' })); setCatalogRuptureReviewOpen(false); notify('ok', 'Produto selecionado para registrar ruptura. Confira e envie o formulário abaixo.'); }} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-bold">
                             Confirmar ruptura
                           </button>
                         </div>
@@ -1730,9 +1730,9 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                       const match = products.find(p => String(p.ean || '').replace(/\\D/g, '') === clean);
                       if (match) {
                         setCatalogRuptureScannedEans(prev => prev.includes(clean) ? prev : [...prev, clean]);
-                        notify(`Bipado: ${match.name}`);
+                        notify('ok', `Bipado: ${match.name}`);
                       } else {
-                        notify('EAN não encontrado no catálogo desta loja.');
+                        notify('err', 'EAN não encontrado no catálogo desta loja.');
                       }
                     }}
                   />
