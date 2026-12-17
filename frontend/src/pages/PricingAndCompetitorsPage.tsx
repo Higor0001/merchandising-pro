@@ -75,7 +75,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
       } else if (code.length === 8) {
         bits='101'; for(let i=0;i<4;i++) bits += L[Number(code[i])]; bits += '01010'; for(let i=4;i<8;i++) bits += R[Number(code[i])]; bits += '101';
       } else if (code.length === 14) {
-        const W=['NNWWN','WNNNW','NWNNW','NNWNW','WN NNW'.replace(/ /g,''),'NWNWN','NNNWW','WNNWN','NWNWW','NNWW W'.replace(/ /g,'')];
+        const W=['NNWWN','WNNNW','NWNNW','WWNNN','NNWNW','WNWNN','NWN NN'.replace(/ /g,''),'NNNWW','WNNWN','NWNWN'];
         bits='1010'; for(let i=0;i<14;i+=2){ const b=W[Number(code[i])], s=W[Number(code[i+1])]; for(let j=0;j<5;j++) bits += (b[j]==='W'?'11':'1') + (s[j]==='W'?'00':'0'); } bits += '1101';
       } else return '<div class=\"invalid\">EAN/GTIN não suportado: '+escapeHtml(code)+'</div>';
       let rects=''; for(let i=0;i<bits.length;i++) if(bits[i]==='1') rects += '<rect x=\"'+i+'\" y=\"0\" width=\"1\" height=\"42\"/>';
