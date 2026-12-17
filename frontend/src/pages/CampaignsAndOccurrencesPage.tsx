@@ -145,7 +145,7 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
 
   const handleRuptureBarcode = async (ean: string) => {
     try {
-      const scannedCode = String(ean || '').replace(/\\D/g, '');
+      const scannedCode = String(ean || '').replace(/\D/g, '');
       // GTIN-14 de caixa usa indicador de embalagem "1" antes do GTIN-13 unitário.
       const isBox = scannedCode.length === 14 && scannedCode.startsWith('1');
       const catalogCode = isBox ? scannedCode.slice(1) : scannedCode;
