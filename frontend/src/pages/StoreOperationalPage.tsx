@@ -88,6 +88,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   const [catalogRuptureScanOpen, setCatalogRuptureScanOpen] = useState(false);
   const [catalogRuptureScannedEans, setCatalogRuptureScannedEans] = useState<string[]>([]);
   const [catalogRuptureReviewOpen, setCatalogRuptureReviewOpen] = useState(false);
+  const [confirmedRuptureProducts, setConfirmedRuptureProducts] = useState<CachedProduct[]>([]);
 
   // Step 2: Selfie + Initial & Complementary Photo states (envio automático imediato)
   const [initialArea, setInitialArea] = useState('Corredor Principal');
@@ -621,6 +622,15 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     }
   };
 
+  const handleExportRupturesPDF = () => {
+    if (!confirmedRuptureProducts.length) { notify('err', 'Nenhuma ruptura confirmada para exportar.'); return; }
+    const popup = window.open('', '_blank');
+    if (!popup) { notify('err', 'Permita pop-ups para gerar o PDF.'); return; }
+    const rows = confirmedRuptureProducts.map((p, i) => '<tr><td>' + (i + 1) + '</td><td>' + String(p.name || '').replace(/</g, '&lt;') + '</td><td>' + String(p.ean || '').replace(/</g, '&lt;') + '</td><td>' + String(p.sku || '').replace(/</g, '&lt;') + '</td></tr>').join('');
+    popup.document.write('<html><head><title>Relação de Rupturas</title><meta charset="utf-8"><style>body{font:14px Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #aaa;padding:8px;text-align:left}th{background:#eee}</style></head><body><h1>Relação de Rupturas</h1><p>Loja: ' + String(store?.name || storeData?.name || storeId) + ' — Total: ' + confirmedRuptureProducts.length + '</p><table><thead><tr><th>#</th><th>Produto</th><th>EAN</th><th>SKU</th></tr></thead><tbody>' + rows + '</tbody></table><script>window.onload=function(){window.print()}</script></body></html>');
+    popup.document.close();
+  };
+
   const handleSaveOccurrence = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!workflow?.visit) return;
@@ -630,7 +640,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
       fd.append('store_id', String(storeId));
       if (occForm.product_id) fd.append('product_id', occForm.product_id);
       fd.append('type', occForm.type);
-      fd.append('priority', occForm.priority);
+      if (occForm.type !== 'Ruptura') fd.append('priority', occForm.priority);
       fd.append('description', occForm.description);
       if (occPhoto) fd.append('photo', occPhoto);
       await apiFetch('/occurrences', { method: 'POST', body: fd });
@@ -1705,6 +1715,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     )}
                   </div>
                   {catalogRuptureScannedEans.length > 0 && <p className="text-xs font-bold text-emerald-800">Bipados: {catalogRuptureScannedEans.length} códigos reconhecidos no catálogo.</p>}
+                  {confirmedRuptureProducts.length > 0 && <div className="rounded-xl border border-red-200 bg-white p-3 space-y-2"><div className="flex justify-between items-center gap-2"><h4 className="text-xs font-extrabold text-red-900">Rupturas confirmadas ({confirmedRuptureProducts.length})</h4><button type="button" onClick={handleExportRupturesPDF} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">Gerar PDF</button></div>{confirmedRuptureProducts.map(p => <div key={p.id} className="flex justify-between gap-2 border-b py-1.5 text-xs"><span>{p.name} · EAN {p.ean}</span><button type="button" onClick={() => setConfirmedRuptureProducts(prev => prev.filter(item => item.id !== p.id))} className="text-red-600 font-bold">Remover</button></div>)}</div>}
                   {catalogRuptureReviewOpen && (
                     <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-2">
                       <h4 className="text-xs font-extrabold text-slate-900">Produtos não bipados — confirme individualmente</h4>
@@ -1714,8 +1725,8 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                             <div className="text-xs font-bold text-slate-800">{p.name}</div>
                             <div className="text-[11px] text-slate-500">EAN: {p.ean} · SKU: {p.sku}</div>
                           </div>
-                          <button type="button" onClick={() => { setOccForm(prev => ({ ...prev, type: 'Ruptura', product_id: String(p.id), description: 'Ruptura confirmada manualmente após bipagem do catálogo.' })); setCatalogRuptureReviewOpen(false); notify('ok', 'Produto selecionado para registrar ruptura. Confira e envie o formulário abaixo.'); }} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-bold">
-                            Confirmar ruptura
+                          <button type="button" onClick={() => { setConfirmedRuptureProducts(prev => prev.some(item => item.id === p.id) ? prev : [...prev, p]); notify('ok', 'Ruptura confirmada: ' + p.name); }} disabled={confirmedRuptureProducts.some(item => item.id === p.id)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 disabled:bg-emerald-600 text-white text-[11px] font-bold">
+                            {confirmedRuptureProducts.some(item => item.id === p.id) ? 'Confirmada' : 'Confirmar ruptura'}
                           </button>
                         </div>
                       ))}
@@ -1750,13 +1761,13 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                         <option key={t}>{t}</option>
                       ))}
                     </select>
-                    <select
+                    {occForm.type !== 'Ruptura' && (                    <select
                       value={occForm.priority}
                       onChange={(e) => setOccForm({ ...occForm, priority: e.target.value })}
                       className="px-3 py-2 border rounded-xl text-sm"
                     >
                       {['Alta', 'Média', 'Baixa'].map((p) => <option key={p}>{p}</option>)}
-                    </select>
+                    </select>)}
                   </div>
                   <ProductSelector
                     products={products}
