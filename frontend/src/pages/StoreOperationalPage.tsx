@@ -30,6 +30,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { PhotoInput, prepareHdImageFile } from '../components/PhotoInput';
 import { ProductSelector } from '../components/ProductSelector';
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import {
   collectAvailableWeights,
   groupProductsWithoutWeight,
@@ -84,6 +85,9 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
+  const [catalogRuptureScanOpen, setCatalogRuptureScanOpen] = useState(false);
+  const [catalogRuptureScannedEans, setCatalogRuptureScannedEans] = useState<string[]>([]);
+  const [catalogRuptureReviewOpen, setCatalogRuptureReviewOpen] = useState(false);
 
   // Step 2: Selfie + Initial & Complementary Photo states (envio automático imediato)
   const [initialArea, setInitialArea] = useState('Corredor Principal');
@@ -1684,6 +1688,56 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                 </form>
               )}
 
+              {execTab === 'ocorrencia' && (
+                <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-amber-950">Conferência de rupturas — catálogo completo</h3>
+                    <p className="text-xs text-amber-800 mt-1">Bipe os produtos encontrados na loja. Ao finalizar, os produtos que não foram bipados aparecerão para sua confirmação; eles não serão registrados como ruptura automaticamente.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => { setCatalogRuptureScannedEans([]); setCatalogRuptureReviewOpen(false); setCatalogRuptureScanOpen(true); }} className="px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-extrabold">
+                      Iniciar bipagem de todos os produtos ({products.length})
+                    </button>
+                    {catalogRuptureScannedEans.length > 0 && (
+                      <button type="button" onClick={() => { setCatalogRuptureScanOpen(false); setCatalogRuptureReviewOpen(true); }} className="px-3 py-2 rounded-xl border border-amber-300 bg-white text-amber-900 text-xs font-bold">
+                        Finalizar e revisar não bipados ({products.filter(p => p.ean && !catalogRuptureScannedEans.includes(String(p.ean).replace(/\\D/g, ''))).length})
+                      </button>
+                    )}
+                  </div>
+                  {catalogRuptureScannedEans.length > 0 && <p className="text-xs font-bold text-emerald-800">Bipados: {catalogRuptureScannedEans.length} códigos reconhecidos no catálogo.</p>}
+                  {catalogRuptureReviewOpen && (
+                    <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-2">
+                      <h4 className="text-xs font-extrabold text-slate-900">Produtos não bipados — confirme individualmente</h4>
+                      {products.filter(p => p.ean && !catalogRuptureScannedEans.includes(String(p.ean).replace(/\\D/g, ''))).map(p => (
+                        <div key={p.id} className="flex items-center justify-between gap-3 border-b border-slate-100 py-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-800">{p.name}</div>
+                            <div className="text-[11px] text-slate-500">EAN: {p.ean} · SKU: {p.sku}</div>
+                          </div>
+                          <button type="button" onClick={() => { setOccForm(prev => ({ ...prev, type: 'Ruptura', product_id: String(p.id), description: 'Ruptura confirmada manualmente após bipagem do catálogo.' })); setCatalogRuptureReviewOpen(false); notify('Produto selecionado para registrar ruptura. Confira e envie o formulário abaixo.'); }} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-bold">
+                            Confirmar ruptura
+                          </button>
+                        </div>
+                      ))}
+                      {products.filter(p => p.ean && !catalogRuptureScannedEans.includes(String(p.ean).replace(/\\D/g, ''))).length === 0 && <p className="text-xs text-emerald-700 font-bold">Todos os produtos do catálogo foram bipados!</p>}
+                    </div>
+                  )}
+                  <BarcodeScannerModal
+                    open={catalogRuptureScanOpen}
+                    onClose={() => setCatalogRuptureScanOpen(false)}
+                    onDetected={(ean) => {
+                      const clean = String(ean).replace(/\\D/g, '');
+                      const match = products.find(p => String(p.ean || '').replace(/\\D/g, '') === clean);
+                      if (match) {
+                        setCatalogRuptureScannedEans(prev => prev.includes(clean) ? prev : [...prev, clean]);
+                        notify(`Bipado: ${match.name}`);
+                      } else {
+                        notify('EAN não encontrado no catálogo desta loja.');
+                      }
+                    }}
+                  />
+                </div>
+              )}
               {execTab === 'ocorrencia' && (
                 <form onSubmit={handleSaveOccurrence} className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
