@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Tag, TrendingUp } from 'lucide-react';
+import { Tag, TrendingUp, Barcode, FileText } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { useToast } from '../context/ToastContext';
 import { PhotoInput } from '../components/PhotoInput';
 import { ProductSelector } from '../components/ProductSelector';
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
+import { findProductByEanInCatalog } from '../services/productCatalogCache';
 import { loadProductsWithDeviceCache, type CachedProduct } from '../services/productCatalogCache';
 
 export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'concorrencia' }> = ({ mode }) => {
@@ -12,6 +14,8 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
   const [stores, setStores] = useState<any[]>([]);
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [photo, setPhoto] = useState<File | null>(null);
+  const [priceScannerOpen, setPriceScannerOpen] = useState(false);
+  const [scannedPriceProducts, setScannedPriceProducts] = useState<CachedProduct[]>([]);
   const [form, setForm] = useState({
     store_id: '',
     product_id: '',
@@ -34,6 +38,49 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
 
   useEffect(() => { load(); }, []);
 
+  const handlePriceBarcode = async (ean: string) => {
+    try {
+      const result = await findProductByEanInCatalog(ean, products);
+      if (result.allProducts !== products) setProducts(result.allProducts);
+      if (!result.product) {
+        toast('err', `EAN ${ean} não encontrado no catálogo.`);
+        return;
+      }
+      setScannedPriceProducts((current) => current.some((p) => p.id === result.product!.id)
+        ? current
+        : [...current, result.product!]);
+      toast('ok', `Bipado: ${result.product.name}`);
+    } catch (err: any) {
+      toast('err', err.message || 'Não foi possível localizar o produto.');
+    }
+  };
+
+  const printScannedPriceProducts = () => {
+    if (!scannedPriceProducts.length) {
+      toast('err', 'Bipe pelo menos um produto antes de gerar as etiquetas.');
+      return;
+    }
+    const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
+    const labels = scannedPriceProducts.map((p) => {
+      const price = Number(p.system_price || 0);
+      return `<article class="label"><div class="name">${escapeHtml(p.name)}</div>${p.weight ? `<div class="weight">${escapeHtml(p.weight)}</div>` : ''}<div class="price">R$ ${price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="ean">EAN: ${escapeHtml(p.ean)} ${p.sku ? `• SKU: ${escapeHtml(p.sku)}` : ''}</div></article>`;
+    }).join('');
+    const win = window.open('', '_blank');
+    if (!win) {
+      toast('err', 'Permita pop-ups para gerar o PDF.');
+      return;
+    }
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas de Preço</title><style>
+      @page{size:A4;margin:8mm}*{box-sizing:border-box}body{font:Arial,sans-serif;color:#111;margin:0}
+      .sheet{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
+      .label{height:55mm;border:1px solid #555;padding:4mm;display:flex;flex-direction:column;justify-content:space-between;break-inside:avoid;overflow:hidden}
+      .name{font-size:14pt;font-weight:700;line-height:1.15;max-height:24mm;overflow:hidden}
+      .weight{font-size:10pt;font-weight:600}.price{font-size:27pt;font-weight:900;text-align:center;white-space:nowrap}
+      .ean{font-size:8pt;overflow-wrap:anywhere}@media screen{body{padding:8mm}}
+      </style></head><body><div class="sheet">${labels}</div><script>window.onload=()=>window.print()<\/script></body></html>`);
+    win.document.close();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -52,6 +99,38 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
 
   return (
     <div className="space-y-6">
+      {mode === 'precificacao' && (
+        <>
+          <BarcodeScannerModal open={priceScannerOpen} onClose={() => setPriceScannerOpen(false)} onDetected={handlePriceBarcode} />
+          <section className="bg-white p-4 rounded-2xl border border-blue-200 space-y-3">
+            <div>
+              <h2 className="font-bold text-slate-900">Impressão de etiquetas de preço</h2>
+              <p className="text-sm text-slate-500">Bipe vários produtos; depois gere um PDF A4 com uma etiqueta por produto. O preço utilizado é o preço de sistema do catálogo.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setPriceScannerOpen(true)} disabled={products.length === 0} className="px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
+                <Barcode className="w-4 h-4" /> Bipar produtos
+              </button>
+              <button type="button" onClick={printScannedPriceProducts} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 bg-slate-900 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
+                <FileText className="w-4 h-4" /> Gerar PDF ({scannedPriceProducts.length})
+              </button>
+              <button type="button" onClick={() => setScannedPriceProducts([])} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 border border-slate-300 disabled:opacity-50 text-slate-700 text-sm font-bold rounded-xl">
+                Limpar lista
+              </button>
+            </div>
+            {scannedPriceProducts.length > 0 && (
+              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                {scannedPriceProducts.map((p) => (
+                  <div key={p.id} className="py-2 flex items-center justify-between gap-3">
+                    <div className="min-w-0"><div className="font-semibold text-sm text-slate-800">{p.name}</div><div className="text-xs text-slate-500">EAN: {p.ean} • {p.weight || p.unit || 'Unidade'}</div></div>
+                    <div className="font-extrabold text-sm whitespace-nowrap">R$ {Number(p.system_price || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
+      )}
       <div>
         <h1 className="text-xl font-extrabold text-slate-900">
           {mode === 'concorrencia' ? 'Monitoramento de Concorrência & Comparativo' : 'Precificação e Pesquisa de Mercado'}
