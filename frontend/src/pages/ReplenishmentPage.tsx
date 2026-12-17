@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Barcode, PackagePlus, Sparkles, Send, FileText, Copy, CheckSquare, Search, CheckCircle2, CircleAlert, ClipboardList, Trash2 } from 'lucide-react';
+import { Barcode, PackagePlus, Sparkles, Send, FileText, Copy, CheckSquare, Search, CheckCircle2, CircleAlert, ClipboardList, Trash2, Printer } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { exportToPDF } from '../services/exportUtils';
 import { useAuth } from '../context/AuthContext';
@@ -191,6 +191,68 @@ export const ReplenishmentPage: React.FC = () => {
     }
   };
 
+  const handlePrintSeparation = () => {
+    if (!separationItems.length) {
+      toast('info', 'Adicione produtos à lista de separação antes de imprimir.');
+      return;
+    }
+
+    const printWindow = window.open('', '_blank', 'width=900,height=700');
+    if (!printWindow) {
+      toast('err', 'Permita pop-ups para imprimir a lista de separação.');
+      return;
+    }
+
+    const rowsHtml = separationItems.map((item, index) => {
+      const statusLabel = item.status === 'separated' ? 'Separado' : item.status === 'missing' ? 'Em falta' : 'Pendente';
+      return `<tr>
+        <td>${index + 1}</td>
+        <td>${item.product_name || 'Produto sem nome'}</td>
+        <td>${item.brand_name || '-'}</td>
+        <td>${item.ean || '-'}</td>
+        <td>${statusLabel}</td>
+        <td class="check"></td>
+      </tr>`;
+    }).join('');
+
+    printWindow.document.write(`<!doctype html>
+      <html lang="pt-BR">
+      <head>
+        <meta charset="utf-8" />
+        <title>Separação de Produtos — Merchandising Pro</title>
+        <style>
+          @page { size: A4 portrait; margin: 12mm; }
+          body { font: 12px Arial, sans-serif; color: #111; }
+          h1 { font-size: 20px; margin: 0 0 6px; }
+          .meta { margin: 0 0 16px; color: #444; font-size: 11px; }
+          .summary { display: flex; gap: 18px; margin-bottom: 14px; font-weight: bold; }
+          table { width: 100%; border-collapse: collapse; }
+          th, td { border: 1px solid #bbb; padding: 7px 6px; text-align: left; }
+          th { background: #eee; }
+          td.check { width: 42px; }
+          tr { break-inside: avoid; }
+          @media print { body { print-color-adjust: exact; } }
+        </style>
+      </head>
+      <body>
+        <h1>Merchandising Pro — Lista de Separação</h1>
+        <p class="meta">Promotor: ${user?.name || '—'} &nbsp;|&nbsp; Emitido em: ${new Date().toLocaleString('pt-BR')}</p>
+        <div class="summary">
+          <span>Total: ${separationItems.length}</span>
+          <span>Separados: ${separatedCount}</span>
+          <span>Em falta: ${missingCount}</span>
+          <span>Pendentes: ${pendingCount}</span>
+        </div>
+        <table>
+          <thead><tr><th>#</th><th>Produto</th><th>Marca</th><th>EAN / Código de barras</th><th>Status</th><th>Conferido</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <script>window.onload = () => { window.focus(); window.print(); };</script>
+      </body>
+      </html>`);
+    printWindow.document.close();
+  };
+
   const separatedCount = separationItems.filter((item) => item.status === 'separated').length;
   const missingCount = separationItems.filter((item) => item.status === 'missing').length;
   const pendingCount = separationItems.filter((item) => item.status === 'pending').length;
@@ -238,6 +300,9 @@ export const ReplenishmentPage: React.FC = () => {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-600">{separationItems.length} produto(s)</span>
+            <button type="button" onClick={handlePrintSeparation} disabled={!separationItems.length} className="px-3 py-2 rounded-lg border border-blue-200 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-40 flex items-center gap-1">
+              <Printer className="w-3.5 h-3.5" /> Imprimir Separação
+            </button>
             <button type="button" onClick={clearSeparationList} disabled={!separationItems.length} className="px-3 py-2 rounded-lg border text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1">
               <Trash2 className="w-3.5 h-3.5" /> Limpar lista
             </button>
