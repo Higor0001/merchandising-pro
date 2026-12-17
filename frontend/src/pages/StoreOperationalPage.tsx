@@ -622,6 +622,15 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     }
   };
 
+  const handleExportRupturesPDF = () => {
+    if (!confirmedRuptureProducts.length) { notify('err', 'Nenhuma ruptura confirmada para exportar.'); return; }
+    const popup = window.open('', '_blank');
+    if (!popup) { notify('err', 'Permita pop-ups para gerar o PDF.'); return; }
+    const rows = confirmedRuptureProducts.map((p, i) => '<tr><td>' + (i + 1) + '</td><td>' + String(p.name || '').replace(/</g, '&lt;') + '</td><td>' + String(p.ean || '').replace(/</g, '&lt;') + '</td><td>' + String(p.sku || '').replace(/</g, '&lt;') + '</td></tr>').join('');
+    popup.document.write('<html><head><title>Relação de Rupturas</title><meta charset="utf-8"><style>body{font:14px Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #aaa;padding:8px;text-align:left}th{background:#eee}</style></head><body><h1>Relação de Rupturas</h1><p>Loja: ' + String(store?.name || storeData?.name || storeId) + ' — Total: ' + confirmedRuptureProducts.length + '</p><table><thead><tr><th>#</th><th>Produto</th><th>EAN</th><th>SKU</th></tr></thead><tbody>' + rows + '</tbody></table><script>window.onload=function(){window.print()}</script></body></html>');
+    popup.document.close();
+  };
+
   const handleSaveOccurrence = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!workflow?.visit) return;
@@ -1706,6 +1715,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     )}
                   </div>
                   {catalogRuptureScannedEans.length > 0 && <p className="text-xs font-bold text-emerald-800">Bipados: {catalogRuptureScannedEans.length} códigos reconhecidos no catálogo.</p>}
+                  {confirmedRuptureProducts.length > 0 && <div className="rounded-xl border border-red-200 bg-white p-3 space-y-2"><div className="flex justify-between items-center gap-2"><h4 className="text-xs font-extrabold text-red-900">Rupturas confirmadas ({confirmedRuptureProducts.length})</h4><button type="button" onClick={handleExportRupturesPDF} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">Gerar PDF</button></div>{confirmedRuptureProducts.map(p => <div key={p.id} className="flex justify-between gap-2 border-b py-1.5 text-xs"><span>{p.name} · EAN {p.ean}</span><button type="button" onClick={() => setConfirmedRuptureProducts(prev => prev.filter(item => item.id !== p.id))} className="text-red-600 font-bold">Remover</button></div>)}</div>}
                   {catalogRuptureReviewOpen && (
                     <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-2">
                       <h4 className="text-xs font-extrabold text-slate-900">Produtos não bipados — confirme individualmente</h4>
