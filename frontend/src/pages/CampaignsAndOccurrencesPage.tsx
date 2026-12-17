@@ -31,6 +31,7 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
   const [photo, setPhoto] = useState<File | null>(null);
   const [ruptureScannerOpen, setRuptureScannerOpen] = useState(false);
   const [ruptureScannedIds, setRuptureScannedIds] = useState<number[]>([]);
+  const [ruptureBarcodeList, setRuptureBarcodeList] = useState<Array<{ code: string; productId: number; productName: string; isBox: boolean }>>([]);
   const [ruptureCandidates, setRuptureCandidates] = useState<CachedProduct[]>([]);
   const [ruptureSelectedIds, setRuptureSelectedIds] = useState<number[]>([]);
   const [ruptureReviewOpen, setRuptureReviewOpen] = useState(false);
@@ -144,13 +145,20 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
 
   const handleRuptureBarcode = async (ean: string) => {
     try {
-      const result = await findProductByEanInCatalog(ean, products);
+      const scannedCode = String(ean || '').replace(/\\D/g, '');
+      // GTIN-14 de caixa usa indicador de embalagem "1" antes do GTIN-13 unitário.
+      const isBox = scannedCode.length === 14 && scannedCode.startsWith('1');
+      const catalogCode = isBox ? scannedCode.slice(1) : scannedCode;
+      const result = await findProductByEanInCatalog(catalogCode, products);
       if (result.allProducts !== products) setProducts(result.allProducts);
       if (!result.product) {
-        toast('err', `EAN ${ean} não encontrado no catálogo desta loja.`);
+        toast('err', `Código ${scannedCode} não encontrado no catálogo (consulta: ${catalogCode}).`);
         return;
       }
       setRuptureScannedIds((current) => current.includes(result.product!.id) ? current : [...current, result.product!.id]);
+      setRuptureBarcodeList((current) => current.some((item) => item.code === scannedCode)
+        ? current
+        : [...current, { code: scannedCode, productId: result.product!.id, productName: result.product!.name, isBox }]);
     } catch (err: any) {
       toast('err', err.message || 'Não foi possível localizar o produto no catálogo.');
     }
@@ -307,7 +315,7 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
             <div className="rounded-xl bg-blue-50 p-3"><div className="text-xs text-blue-700">Produtos bipados</div><div className="text-2xl font-extrabold text-blue-900">{ruptureScannedIds.length}</div></div>
             <div className="rounded-xl bg-amber-50 p-3"><div className="text-xs text-amber-700">Itens no catálogo</div><div className="text-2xl font-extrabold text-amber-900">{products.filter((p) => p.ean && p.ean !== 'A CONFERIR').length}</div></div>
           </div>
-          <button type="button" disabled={!occForm.store_id || products.length === 0} onClick={() => { setRuptureScannedIds([]); setRuptureCandidates([]); setRuptureReviewOpen(false); setRuptureScannerOpen(true); }} className="w-full px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2">
+          <button type="button" disabled={!occForm.store_id || products.length === 0} onClick={() => { setRuptureScannedIds([]); setRuptureBarcodeList([]); setRuptureCandidates([]); setRuptureReviewOpen(false); setRuptureScannerOpen(true); }} className="w-full px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2">
             <Barcode className="w-5 h-5" /> Iniciar leitura do catálogo
           </button>
           <button type="button" disabled={ruptureScannedIds.length === 0} onClick={finishRuptureScan} className="w-full px-4 py-3 bg-amber-500 disabled:opacity-50 text-white text-sm font-bold rounded-xl">
@@ -315,6 +323,23 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
           </button>
           <p className="text-xs text-slate-500">No leitor, ative “Manter câmera aberta para leitura contínua” para bipar vários produtos sem fechar a câmera. Produtos repetidos contam uma única vez.</p>
         </section>
+
+        {ruptureBarcodeList.length > 0 && (
+          <section className="bg-white p-4 rounded-2xl border border-blue-200 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-slate-900">Códigos de barras bipados ({ruptureBarcodeList.length})</h2>
+              <button type="button" onClick={() => setRuptureBarcodeList([])} className="text-xs font-semibold text-red-600">Limpar lista</button>
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+              {ruptureBarcodeList.map((item) => (
+                <div key={item.code} className="py-2">
+                  <div className="font-mono text-sm font-bold text-slate-800">{item.code}</div>
+                  <div className="text-xs text-slate-500">{item.productName} • {item.isBox ? 'Caixa (GTIN-14, indicador 1)' : 'Unidade'} • Produto #{item.productId}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {ruptureReviewOpen && (
           <section className="bg-white p-4 rounded-2xl border border-amber-200 space-y-3">
