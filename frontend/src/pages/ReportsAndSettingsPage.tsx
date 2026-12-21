@@ -40,6 +40,9 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
   const [newBrand, setNewBrand] = useState({ name: '', is_own: true });
   const [newProd, setNewProd] = useState({ sku: '', ean: '', name: '', weight: '', brand_id: '', category: 'SNACKS & SALGADINHOS', system_price: '' });
   const [newUser, setNewUser] = useState({ name: '', email: '', password: '', role: 'promotor', region: 'Centro' });
+  const [resetPassUserId, setResetPassUserId] = useState<number | null>(null);
+  const [resetPassValue, setResetPassValue] = useState('');
+  const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
 
   const [catalogActionLoading, setCatalogActionLoading] = useState(false);
   const [catalogActionError, setCatalogActionError] = useState('');
@@ -355,12 +358,148 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
             <button type="submit" className="px-3 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold">Adicionar</button>
           </form>
           <div className="divide-y text-xs">
-            {users.map((u) => (
-              <div key={u.id} className="py-2 flex justify-between">
-                <span><b>{u.name}</b> ({u.email}) — {u.region}</span>
-                <span className="px-2 py-0.5 rounded-full bg-slate-100 font-bold uppercase">{u.role}</span>
-              </div>
-            ))}
+            {users.map((u) => {
+              const isSelf = u.id === user?.id;
+              const isActive = Boolean(u.active);
+              return (
+                <div key={u.id} className="py-2.5 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-slate-900">{u.name}</span>{' '}
+                      <span className="text-slate-500">({u.email})</span>
+                      {u.region ? <span className="text-slate-400"> — {u.region}</span> : null}
+                      {!isActive && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold text-[10px]">
+                          INATIVO
+                        </span>
+                      )}
+                      {isSelf && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-bold text-[10px]">
+                          VOCÊ
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={u.role}
+                        disabled={isSelf || updatingUserId === u.id}
+                        onChange={async (e) => {
+                          const nextRole = e.target.value;
+                          setUpdatingUserId(u.id);
+                          try {
+                            await apiFetch(`/auth/users/${u.id}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ role: nextRole }),
+                            });
+                            toast('ok', `Perfil de ${u.name} alterado para ${nextRole}.`);
+                            void loadConfig();
+                          } catch (err: any) {
+                            toast('err', err.message || 'Erro ao alterar perfil.');
+                          } finally {
+                            setUpdatingUserId(null);
+                          }
+                        }}
+                        className="px-2 py-1 border rounded-lg bg-white font-bold uppercase text-[11px] disabled:opacity-60"
+                        aria-label={`Perfil de ${u.name}`}
+                      >
+                        <option value="promotor">Promotor</option>
+                        <option value="supervisor">Supervisor</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isSelf || updatingUserId === u.id}
+                        onClick={async () => {
+                          setUpdatingUserId(u.id);
+                          try {
+                            await apiFetch(`/auth/users/${u.id}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ active: !isActive }),
+                            });
+                            toast('ok', `${u.name} ${isActive ? 'desativado' : 'ativado'}.`);
+                            void loadConfig();
+                          } catch (err: any) {
+                            toast('err', err.message || 'Erro ao alterar status.');
+                          } finally {
+                            setUpdatingUserId(null);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-bold disabled:opacity-50 ${
+                          isActive
+                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-800'
+                            : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {isActive ? 'Desativar' : 'Ativar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetPassUserId(resetPassUserId === u.id ? null : u.id);
+                          setResetPassValue('');
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                      >
+                        Redefinir senha
+                      </button>
+                    </div>
+                  </div>
+                  {resetPassUserId === u.id && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (resetPassValue.length < 6) {
+                          toast('err', 'A senha deve ter no mínimo 6 caracteres.');
+                          return;
+                        }
+                        setUpdatingUserId(u.id);
+                        try {
+                          await apiFetch(`/auth/users/${u.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ password: resetPassValue }),
+                          });
+                          setResetPassUserId(null);
+                          setResetPassValue('');
+                          toast('ok', `Senha de ${u.name} redefinida com sucesso!`);
+                        } catch (err: any) {
+                          toast('err', err.message || 'Erro ao redefinir senha.');
+                        } finally {
+                          setUpdatingUserId(null);
+                        }
+                      }}
+                      className="flex flex-wrap gap-2 pl-2"
+                    >
+                      <input
+                        required
+                        minLength={6}
+                        type="password"
+                        placeholder="Nova senha (mín. 6 caracteres)"
+                        value={resetPassValue}
+                        onChange={(e) => setResetPassValue(e.target.value)}
+                        className="flex-1 min-w-[180px] px-2.5 py-1.5 border rounded-lg text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={updatingUserId === u.id}
+                        className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg font-bold disabled:opacity-60"
+                      >
+                        Salvar senha
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetPassUserId(null);
+                          setResetPassValue('');
+                        }}
+                        className="px-2.5 py-1.5 bg-slate-100 text-slate-600 rounded-lg font-bold"
+                      >
+                        Cancelar
+                      </button>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

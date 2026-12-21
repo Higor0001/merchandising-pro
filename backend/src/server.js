@@ -61,7 +61,16 @@ const loginLimiter = rateLimit({
   message: { error: 'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.' },
 });
 
+const passwordChangeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas tentativas de alteração de senha. Aguarde alguns minutos e tente novamente.' },
+});
+
 app.use('/api/auth/login', loginLimiter);
+app.use('/api/auth/change-password', passwordChangeLimiter);
 
 const SAFE_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 

@@ -27,18 +27,42 @@ export function normalizeProductGtin(value: string): string {
   return String(value || '').replace(/\D/g, '');
 }
 
+function computeGtinCheckDigit(body: string): number {
+  let sum = 0;
+  let weight = 3;
+  for (let i = body.length - 1; i >= 0; i -= 1) {
+    sum += Number(body[i]) * weight;
+    weight = weight === 3 ? 1 : 3;
+  }
+  return (10 - (sum % 10)) % 10;
+}
+
+export function gtin14ToEan13(value: string): string | null {
+  const code = normalizeProductGtin(value);
+  if (code.length !== 14) return null;
+  const base12 = code.slice(1, 13);
+  return `${base12}${computeGtinCheckDigit(base12)}`;
+}
+
 export function isValidProductGtin(value: string): boolean {
   const code = normalizeProductGtin(value);
   if (![8, 12, 13, 14].includes(code.length)) return false;
-  const digits = code.split('').map(Number);
-  const checkDigit = digits.pop()!;
-  let sum = 0;
-  let weight = 3;
-  for (let i = digits.length - 1; i >= 0; i -= 1) {
-    sum += digits[i] * weight;
-    weight = weight === 3 ? 1 : 3;
-  }
-  return (10 - (sum % 10)) % 10 === checkDigit;
+  const checkDigit = Number(code[code.length - 1]);
+  return computeGtinCheckDigit(code.slice(0, -1)) === checkDigit;
+}
+
+export function matchProductGtin(scannedRaw: string, catalogRaw: string): boolean {
+  const scanned = normalizeProductGtin(scannedRaw);
+  const catalog = normalizeProductGtin(catalogRaw);
+  if (!scanned || !catalog) return false;
+  if (scanned === catalog) return true;
+  // UPC-A (12 dígitos) <-> EAN-13 com zero à esquerda
+  if (scanned.length === 12 && catalog.length === 13 && `0${scanned}` === catalog) return true;
+  if (scanned.length === 13 && catalog.length === 12 && scanned === `0${catalog}`) return true;
+  // GTIN-14 (caixa/fardo ITF-14) <-> EAN-13 da unidade interna
+  if (scanned.length === 14 && catalog.length === 13 && gtin14ToEan13(scanned) === catalog) return true;
+  if (catalog.length === 14 && scanned.length === 13 && gtin14ToEan13(catalog) === scanned) return true;
+  return false;
 }
 
 let memoryCatalog: CachedProduct[] = [];
@@ -106,13 +130,13 @@ export async function findProductByEanInCatalog(
 ): Promise<{ product: CachedProduct | null; allProducts: CachedProduct[] }> {
   const clean = normalizeProductGtin(ean);
   if (!isValidProductGtin(clean)) return { product: null, allProducts: currentProducts };
-  const localMatch = currentProducts.find((p) => normalizeProductGtin(p.ean) === clean);
+  const localMatch = currentProducts.find((p) => matchProductGtin(clean, p.ean));
   if (localMatch) {
     return { product: localMatch, allProducts: currentProducts };
   }
 
   const refreshed = await loadProductsWithDeviceCache(true);
-  const serverMatch = refreshed.find((p) => normalizeProductGtin(p.ean) === clean) || null;
+  const serverMatch = refreshed.find((p) => matchProductGtin(clean, p.ean)) || null;
   return { product: serverMatch, allProducts: refreshed };
 }
 

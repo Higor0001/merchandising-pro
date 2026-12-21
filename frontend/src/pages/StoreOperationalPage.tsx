@@ -38,6 +38,8 @@ import {
 } from '../utils/productWeights';
 import {
   loadProductsWithDeviceCache,
+  matchProductGtin,
+  normalizeProductGtin,
   type CachedProduct,
 } from '../services/productCatalogCache';
 
@@ -1710,7 +1712,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     </button>
                     {catalogRuptureScannedEans.length > 0 && (
                       <button type="button" onClick={() => { setCatalogRuptureScanOpen(false); setCatalogRuptureReviewOpen(true); }} className="px-3 py-2 rounded-xl border border-amber-300 bg-white text-amber-900 text-xs font-bold">
-                        Finalizar e revisar não bipados ({products.filter(p => p.ean && !catalogRuptureScannedEans.includes(String(p.ean).replace(/\\D/g, ''))).length})
+                        Finalizar e revisar não bipados ({products.filter(p => p.ean && !catalogRuptureScannedEans.includes(normalizeProductGtin(p.ean))).length})
                       </button>
                     )}
                   </div>
@@ -1719,7 +1721,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                   {catalogRuptureReviewOpen && (
                     <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-2">
                       <h4 className="text-xs font-extrabold text-slate-900">Produtos não bipados — confirme individualmente</h4>
-                      {products.filter(p => p.ean && !catalogRuptureScannedEans.includes(String(p.ean).replace(/\\D/g, ''))).map(p => (
+                      {products.filter(p => p.ean && !catalogRuptureScannedEans.includes(normalizeProductGtin(p.ean))).map(p => (
                         <div key={p.id} className="flex items-center justify-between gap-3 border-b border-slate-100 py-2">
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-slate-800">{p.name}</div>
@@ -1730,20 +1732,25 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                           </button>
                         </div>
                       ))}
-                      {products.filter(p => p.ean && !catalogRuptureScannedEans.includes(String(p.ean).replace(/\\D/g, ''))).length === 0 && <p className="text-xs text-emerald-700 font-bold">Todos os produtos do catálogo foram bipados!</p>}
+                      {products.filter(p => p.ean && !catalogRuptureScannedEans.includes(normalizeProductGtin(p.ean))).length === 0 && <p className="text-xs text-emerald-700 font-bold">Todos os produtos do catálogo foram bipados!</p>}
                     </div>
                   )}
                   <BarcodeScannerModal
                     open={catalogRuptureScanOpen}
                     onClose={() => setCatalogRuptureScanOpen(false)}
+                    defaultContinuous
+                    title="Conferência de Rupturas da Loja"
+                    scannedCount={catalogRuptureScannedEans.length}
                     onDetected={(ean) => {
-                      const clean = String(ean).replace(/\\D/g, '');
-                      const match = products.find(p => String(p.ean || '').replace(/\\D/g, '') === clean);
+                      const match = products.find((p) => matchProductGtin(ean, p.ean || ''));
                       if (match) {
-                        setCatalogRuptureScannedEans(prev => prev.includes(clean) ? prev : [...prev, clean]);
+                        const catalogClean = normalizeProductGtin(match.ean);
+                        setCatalogRuptureScannedEans((prev) => (prev.includes(catalogClean) ? prev : [...prev, catalogClean]));
                         notify('ok', `Bipado: ${match.name}`);
+                        return { ok: true, label: match.name };
                       } else {
                         notify('err', 'EAN não encontrado no catálogo desta loja.');
+                        return { ok: false, label: 'EAN não encontrado no catálogo' };
                       }
                     }}
                   />

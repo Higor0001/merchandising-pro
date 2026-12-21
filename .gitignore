@@ -8,3 +8,6 @@ backend/data/
 backend/uploads/*
 !backend/uploads/.gitkeep
 .DS_Store
+.vercel
+.env*
+!.env.example

@@ -1,63 +1,238 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Barcode, Camera, X, ScanLine } from 'lucide-react';
-import { isValidProductGtin } from '../services/productCatalogCache';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import {
+  Barcode,
+  Camera,
+  X,
+  ScanLine,
+  Flashlight,
+  FlashlightOff,
+  Volume2,
+  VolumeX,
+  ZoomIn,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
+import { isValidProductGtin, normalizeProductGtin } from '../services/productCatalogCache';
+
+export interface BarcodeScanFeedback {
+  ok: boolean;
+  label?: string;
+}
 
 interface BarcodeScannerModalProps {
   open: boolean;
   onClose: () => void;
-  onDetected: (ean: string) => void;
+  onDetected: (ean: string) => void | BarcodeScanFeedback | Promise<void | BarcodeScanFeedback>;
+  defaultContinuous?: boolean;
+  title?: string;
+  scannedCount?: number;
 }
 
-export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, onClose, onDetected }) => {
+interface ScannerPrefs {
+  beepEnabled: boolean;
+  continuousScanning: boolean;
+}
+
+const PREFS_KEY = 'merchpro_scanner_prefs_v1';
+const SAME_CODE_COOLDOWN_MS = 1800;
+
+function readScannerPrefs(): ScannerPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return { beepEnabled: true, continuousScanning: false };
+    const parsed = JSON.parse(raw) as Partial<ScannerPrefs>;
+    return {
+      beepEnabled: parsed.beepEnabled !== false,
+      continuousScanning: Boolean(parsed.continuousScanning),
+    };
+  } catch {
+    return { beepEnabled: true, continuousScanning: false };
+  }
+}
+
+function saveScannerPrefs(prefs: ScannerPrefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+type ExtendedTrackCapabilities = MediaTrackCapabilities & {
+  torch?: boolean;
+  zoom?: { min: number; max: number; step?: number };
+  focusMode?: string[];
+  exposureMode?: string[];
+};
+
+export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
+  open,
+  onClose,
+  onDetected,
+  defaultContinuous,
+  title = 'Leitor de Código de Barras (EAN / GTIN)',
+  scannedCount,
+}) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const videoTrackRef = useRef<MediaStreamTrack | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const scannerAudioRef = useRef<HTMLAudioElement | null>(null);
   const onCloseRef = useRef(onClose);
   const onDetectedRef = useRef(onDetected);
+
   const [manualEan, setManualEan] = useState('');
-  const [beepEnabled, setBeepEnabled] = useState(false);
-  const beepEnabledRef = useRef(false);
-  const [continuousScanning, setContinuousScanning] = useState(false);
-  const continuousScanningRef = useRef(false);
+  const [beepEnabled, setBeepEnabled] = useState(() => readScannerPrefs().beepEnabled);
+  const beepEnabledRef = useRef(beepEnabled);
+  const [continuousScanning, setContinuousScanning] = useState(
+    () => defaultContinuous ?? readScannerPrefs().continuousScanning
+  );
+  const continuousScanningRef = useRef(continuousScanning);
+
   const [cameraError, setCameraError] = useState('');
   const [manualError, setManualError] = useState('');
   const [useFallbackLib, setUseFallbackLib] = useState(false);
+
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [zoomLevels, setZoomLevels] = useState<number[]>([]);
+  const [currentZoom, setCurrentZoom] = useState<number>(1);
+
+  const [scanFlash, setScanFlash] = useState<'none' | 'ok' | 'err'>('none');
+  const [lastScan, setLastScan] = useState<{ code: string; ok: boolean; label?: string } | null>(null);
+  const [sessionCount, setSessionCount] = useState(0);
+
   const readerDomId = useId().replace(/:/g, '_');
 
-  // Arquivo MP3 do botão "scanner" enviado pelo usuário no MyInstants.
-  const SCANNER_SOUND_URL = 'https://www.myinstants.com/media/sounds/store-scanner-beep-sound-effect.mp3';
-
-  const playBeep = () => {
-    const audio = scannerAudioRef.current;
-    if (!audio || !beepEnabledRef.current) return;
+  const getOrCreateAudioContext = (): AudioContext | null => {
     try {
-      audio.currentTime = 0;
-      void audio.play().catch(() => {
-        // Falha de reprodução não pode interromper a leitura do código.
-      });
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+        audioContextRef.current = new AudioCtx();
+      }
+      if (audioContextRef.current.state === 'suspended') {
+        void audioContextRef.current.resume().catch(() => {});
+      }
+      return audioContextRef.current;
     } catch {
-      // Falha de reprodução não pode interromper a leitura do código.
+      return null;
     }
   };
 
-  const activateBeep = async () => {
+  const playScannerTone = (ok: boolean) => {
     try {
-      let audio = scannerAudioRef.current;
-      if (!audio) {
-        audio = new Audio(SCANNER_SOUND_URL);
-        audio.preload = 'auto';
-        audio.setAttribute('playsinline', 'true');
-        scannerAudioRef.current = audio;
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate(ok ? 60 : [40, 40, 40]);
       }
-      audio.currentTime = 0;
-      await audio.play();
-      beepEnabledRef.current = true;
-      setBeepEnabled(true);
     } catch {
-      beepEnabledRef.current = false;
-      setBeepEnabled(false);
+      // ignore vibration errors
+    }
+
+    if (!beepEnabledRef.current) return;
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = ok ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(ok ? 2450 : 420, now);
+      if (ok) {
+        osc.frequency.setValueAtTime(2850, now + 0.045);
+      }
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(ok ? 0.22 : 0.16, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (ok ? 0.11 : 0.18));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + (ok ? 0.12 : 0.19));
+    } catch {
+      // Audio playback failures must never interrupt barcode scanning
+    }
+  };
+
+  const toggleBeep = () => {
+    const next = !beepEnabledRef.current;
+    beepEnabledRef.current = next;
+    setBeepEnabled(next);
+    saveScannerPrefs({ beepEnabled: next, continuousScanning: continuousScanningRef.current });
+    if (next) {
+      playScannerTone(true);
+    }
+  };
+
+  const toggleContinuous = (next: boolean) => {
+    continuousScanningRef.current = next;
+    setContinuousScanning(next);
+    saveScannerPrefs({ beepEnabled: beepEnabledRef.current, continuousScanning: next });
+  };
+
+  const configureTrackCapabilities = (track: MediaStreamTrack | null) => {
+    videoTrackRef.current = track;
+    setTorchSupported(false);
+    setTorchOn(false);
+    setZoomLevels([]);
+    setCurrentZoom(1);
+
+    if (!track || typeof track.getCapabilities !== 'function') return;
+    try {
+      const caps = track.getCapabilities() as ExtendedTrackCapabilities;
+      const advanced: Record<string, unknown>[] = [];
+      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+        advanced.push({ focusMode: 'continuous' });
+      }
+      if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
+        advanced.push({ exposureMode: 'continuous' });
+      }
+      if (advanced.length > 0) {
+        void track.applyConstraints({ advanced: advanced as MediaTrackConstraintSet[] }).catch(() => {});
+      }
+
+      if (caps.torch) {
+        setTorchSupported(true);
+      }
+
+      if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+        const candidates = [1, 1.5, 2, 3].filter((z) => z >= caps.zoom!.min && z <= caps.zoom!.max);
+        if (candidates.length === 0) {
+          candidates.push(Number(caps.zoom.min.toFixed(1)), Number(caps.zoom.max.toFixed(1)));
+        }
+        if (candidates.length > 1) {
+          setZoomLevels(candidates);
+          setCurrentZoom(candidates[0]);
+        }
+      }
+    } catch {
+      // ignore unsupported camera capabilities
+    }
+  };
+
+  const toggleTorch = async () => {
+    const track = videoTrackRef.current;
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as unknown as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      setTorchSupported(false);
+    }
+  };
+
+  const applyZoom = async (zoom: number) => {
+    const track = videoTrackRef.current;
+    if (!track) return;
+    try {
+      await track.applyConstraints({
+        advanced: [{ zoom } as unknown as MediaTrackConstraintSet],
+      });
+      setCurrentZoom(zoom);
+    } catch {
+      // ignore unsupported zoom
     }
   };
 
@@ -69,94 +244,158 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
   useEffect(() => {
     if (!open) return;
 
+    const prefs = readScannerPrefs();
+    const initialContinuous = defaultContinuous ?? prefs.continuousScanning;
+    beepEnabledRef.current = prefs.beepEnabled;
+    setBeepEnabled(prefs.beepEnabled);
+    continuousScanningRef.current = initialContinuous;
+    setContinuousScanning(initialContinuous);
+
     setCameraError('');
-    beepEnabledRef.current = false;
-    setBeepEnabled(false);
-    setContinuousScanning(false);
-    continuousScanningRef.current = false;
+    setManualError('');
+    setLastScan(null);
+    setScanFlash('none');
+    setSessionCount(0);
+
     const hasNativeDetector = typeof window !== 'undefined' && 'BarcodeDetector' in window;
     setUseFallbackLib(!hasNativeDetector);
 
     let active = true;
     let stream: MediaStream | null = null;
     let rafId = 0;
-    let html5Scanner: Html5Qrcode | null = null;
+    let flashTimer = 0;
+    let html5Scanner: { stop: () => Promise<void>; clear: () => void } | null = null;
     let lastEmittedCode = '';
+    let lastEmittedAt = 0;
     let missedFrames = 0;
+
+    const triggerFlash = (status: 'ok' | 'err') => {
+      setScanFlash(status);
+      if (flashTimer) window.clearTimeout(flashTimer);
+      flashTimer = window.setTimeout(() => {
+        if (active) setScanFlash('none');
+      }, 360);
+    };
+
     const registerMiss = () => {
       missedFrames += 1;
-      if (missedFrames >= 6) lastEmittedCode = '';
+      if (missedFrames >= 8) {
+        lastEmittedCode = '';
+      }
     };
-    const emitDetected = (code: string) => {
-      playBeep();
-      onDetectedRef.current(code);
-      if (!continuousScanningRef.current) onCloseRef.current();
+
+    const emitDetected = async (code: string) => {
+      const now = Date.now();
+      if (code === lastEmittedCode && now - lastEmittedAt < SAME_CODE_COOLDOWN_MS) {
+        return;
+      }
+      lastEmittedCode = code;
+      lastEmittedAt = now;
+
+      let result: BarcodeScanFeedback | void;
+      try {
+        result = await onDetectedRef.current(code);
+      } catch {
+        result = { ok: false, label: 'Erro ao processar código' };
+      }
+
+      if (!active) return;
+      const isOk = result ? result.ok !== false : true;
+      playScannerTone(isOk);
+      triggerFlash(isOk ? 'ok' : 'err');
+      setLastScan({ code, ok: isOk, label: result?.label });
+      if (isOk) {
+        setSessionCount((c) => c + 1);
+      }
+
+      if (!continuousScanningRef.current) {
+        onCloseRef.current();
+      }
     };
 
     async function startNative() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } } });
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30, max: 30 },
+          },
+        });
         if (!active) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        const track = stream.getVideoTracks()[0] || null;
+        configureTrackCapabilities(track);
+
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
-        // Usa apenas formatos de produto com GTIN e valida o dígito verificador.
+
         // @ts-ignore - BarcodeDetector API disponível em Chromium
-        const supported = await window.BarcodeDetector.getSupportedFormats();
-        const formats = ['ean_13', 'ean_8', 'upc_a'].filter((format) => supported.includes(format));
-        if (!formats.length) throw new Error('Formatos EAN não suportados');
+        const supported: string[] = await window.BarcodeDetector.getSupportedFormats();
+        const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf'].filter((format) =>
+          supported.includes(format)
+        );
+        if (!formats.length) throw new Error('Formatos EAN/GTIN não suportados');
+
         // @ts-ignore - BarcodeDetector API disponível em Chromium
         const detector = new window.BarcodeDetector({ formats });
-        let lastCode = '';
+        let lastFrameCode = '';
         let stableFrames = 0;
-        // Recorta exatamente a moldura visível, considerando o object-fit: cover.
+
+        // Recorta exatamente a moldura visível, considerando object-fit: cover.
         const scanCanvas = document.createElement('canvas');
         const scanContext = scanCanvas.getContext('2d');
+
         const scanLoop = async () => {
           if (!active || !videoRef.current) return;
           try {
             const video = videoRef.current;
-            const bounds = video.getBoundingClientRect();
-            const scale = Math.max(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
-            const renderedWidth = video.videoWidth * scale;
-            const renderedHeight = video.videoHeight * scale;
-            const offsetX = (bounds.width - renderedWidth) / 2;
-            const offsetY = (bounds.height - renderedHeight) / 2;
-            const focusWidth = bounds.width * 0.84;
-            const focusHeight = 80;
-            const focusLeft = (bounds.width - focusWidth) / 2;
-            const focusTop = (bounds.height - focusHeight) / 2;
-            const sx = Math.max(0, (focusLeft - offsetX) / scale);
-            const sy = Math.max(0, (focusTop - offsetY) / scale);
-            const sw = Math.min(video.videoWidth - sx, focusWidth / scale);
-            const sh = Math.min(video.videoHeight - sy, focusHeight / scale);
-            if (!scanContext || sw <= 0 || sh <= 0) throw new Error('Área de foco indisponível');
-            scanCanvas.width = Math.round(sw);
-            scanCanvas.height = Math.round(sh);
-            scanContext.drawImage(video, sx, sy, sw, sh, 0, 0, scanCanvas.width, scanCanvas.height);
-            const codes = await detector.detect(scanCanvas);
-            const raw = codes[0]?.rawValue || '';
-            const code = raw.replace(/\D/g, '');
-            if (isValidProductGtin(code)) {
-              missedFrames = 0;
-              stableFrames = code === lastCode ? stableFrames + 1 : 1;
-              lastCode = code;
-              if (stableFrames >= 2 && code !== lastEmittedCode) {
-                lastEmittedCode = code;
-                emitDetected(code);
-                stableFrames = 0;
+            if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+              const bounds = video.getBoundingClientRect();
+              const scale = Math.max(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
+              const renderedWidth = video.videoWidth * scale;
+              const renderedHeight = video.videoHeight * scale;
+              const offsetX = (bounds.width - renderedWidth) / 2;
+              const offsetY = (bounds.height - renderedHeight) / 2;
+              const focusWidth = bounds.width * 0.86;
+              const focusHeight = Math.min(130, bounds.height * 0.52);
+              const focusLeft = (bounds.width - focusWidth) / 2;
+              const focusTop = (bounds.height - focusHeight) / 2;
+              const sx = Math.max(0, (focusLeft - offsetX) / scale);
+              const sy = Math.max(0, (focusTop - offsetY) / scale);
+              const sw = Math.min(video.videoWidth - sx, focusWidth / scale);
+              const sh = Math.min(video.videoHeight - sy, focusHeight / scale);
+              if (scanContext && sw > 0 && sh > 0) {
+                scanCanvas.width = Math.round(sw);
+                scanCanvas.height = Math.round(sh);
+                scanContext.drawImage(video, sx, sy, sw, sh, 0, 0, scanCanvas.width, scanCanvas.height);
+                const codes = await detector.detect(scanCanvas);
+                const validCode = codes
+                  .map((c: { rawValue?: string }) => normalizeProductGtin(c?.rawValue || ''))
+                  .find((code: string) => isValidProductGtin(code));
+
+                if (validCode) {
+                  missedFrames = 0;
+                  stableFrames = validCode === lastFrameCode ? stableFrames + 1 : 1;
+                  lastFrameCode = validCode;
+                  if (stableFrames >= 2) {
+                    stableFrames = 0;
+                    void emitDetected(validCode);
+                  }
+                } else {
+                  registerMiss();
+                  lastFrameCode = '';
+                  stableFrames = 0;
+                }
               }
-            } else {
-              registerMiss();
-              lastCode = '';
-              stableFrames = 0;
             }
           } catch {
-            // ignore frame errors
+            // ignore single-frame detection errors
           }
           if (active) rafId = requestAnimationFrame(scanLoop);
         };
@@ -170,95 +409,151 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
     }
 
     async function startFallback() {
-      // Aguarda o div do leitor montar no DOM
+      // Carrega html5-qrcode sob demanda apenas em navegadores sem BarcodeDetector nativo
       await new Promise((r) => setTimeout(r, 80));
       if (!active) return;
       const el = document.getElementById(`barcode-reader-${readerDomId}`);
       if (!el) return;
 
       try {
-        html5Scanner = new Html5Qrcode(`barcode-reader-${readerDomId}`, {
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+        if (!active) return;
+
+        const scanner = new Html5Qrcode(`barcode-reader-${readerDomId}`, {
           verbose: false,
           formatsToSupport: [
             Html5QrcodeSupportedFormats.EAN_13,
             Html5QrcodeSupportedFormats.EAN_8,
             Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.ITF,
           ],
         });
-        await html5Scanner.start(
+        html5Scanner = scanner;
+
+        await scanner.start(
           { facingMode: 'environment' },
-          { fps: 15, aspectRatio: 1.7777778, disableFlip: true, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, qrbox: (viewfinderWidth) => ({ width: Math.floor(viewfinderWidth * 0.84), height: 80 }) },
+          {
+            fps: 15,
+            aspectRatio: 1.7777778,
+            disableFlip: true,
+            videoConstraints: {
+              facingMode: 'environment',
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            },
+            qrbox: (viewfinderWidth, viewfinderHeight) => ({
+              width: Math.floor(viewfinderWidth * 0.86),
+              height: Math.min(130, Math.floor(viewfinderHeight * 0.52)),
+            }),
+          },
           (decodedText) => {
             if (!active || !decodedText) return;
-            const code = decodedText.replace(/\D/g, '');
+            const code = normalizeProductGtin(decodedText);
             if (!isValidProductGtin(code)) {
               registerMiss();
               return;
             }
             missedFrames = 0;
-            if (code !== lastEmittedCode) {
-              lastEmittedCode = code;
-              emitDetected(code);
-            }
+            void emitDetected(code);
           },
           () => {
             registerMiss();
           }
         );
+
+        // Expõe lanterna/zoom também no fallback extraindo o track do elemento <video>
+        const fallbackVideo = el.querySelector('video');
+        const fallbackStream = fallbackVideo?.srcObject as MediaStream | null;
+        if (fallbackStream) {
+          configureTrackCapabilities(fallbackStream.getVideoTracks()[0] || null);
+        }
       } catch {
-        if (active) setCameraError('Câmera indisponível neste navegador. Digite o código EAN abaixo.');
+        if (active) setCameraError('Câmera indisponível neste navegador. Digite o código EAN/GTIN abaixo.');
       }
     }
 
     if (hasNativeDetector) {
-      void startNative().catch(() => {
-        if (active) {
-          setUseFallbackLib(true);
-          void startFallback();
-        }
-      });
-    } else void startFallback();
+      void startNative();
+    } else {
+      void startFallback();
+    }
 
     return () => {
       active = false;
       if (rafId) cancelAnimationFrame(rafId);
+      if (flashTimer) window.clearTimeout(flashTimer);
+      videoTrackRef.current = null;
       if (stream) stream.getTracks().forEach((t) => t.stop());
-      // Não interrompe o som do scanner quando a leitura fecha o modal.
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         const contextToClose = audioContextRef.current;
         audioContextRef.current = null;
         window.setTimeout(() => {
           if (contextToClose.state !== 'closed') void contextToClose.close().catch(() => {});
-        }, 300);
+        }, 250);
       }
       if (html5Scanner) {
-        html5Scanner
+        const scannerToStop = html5Scanner;
+        html5Scanner = null;
+        scannerToStop
           .stop()
           .catch(() => {})
           .finally(() => {
             try {
-              html5Scanner?.clear();
+              scannerToStop.clear();
             } catch {
-              // ignore
+              // ignore cleanup errors
             }
           });
       }
     };
-  }, [open, readerDomId]);
+  }, [open, readerDomId, defaultContinuous]);
 
   if (!open) return null;
 
-  return createPortal((
-    <div className="fixed inset-0 z-[100] bg-slate-950/90 flex items-center justify-center overflow-hidden" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))', paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))', paddingLeft: '0.75rem', paddingRight: '0.75rem' }}>
-      <div className="bg-white rounded-2xl w-full max-w-lg max-h-[calc(100dvh-1rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-hidden p-3 sm:p-5 space-y-2 shadow-2xl">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-slate-800">
-            <Barcode className="w-5 h-5 text-blue-600" />
-            <span>Leitor de Código de Barras (EAN)</span>
+  const displayedCount = scannedCount ?? sessionCount;
+  const reticleColor =
+    scanFlash === 'ok'
+      ? 'border-emerald-400 shadow-[0_0_0_999px_rgba(16,185,129,0.22)]'
+      : scanFlash === 'err'
+      ? 'border-rose-400 shadow-[0_0_0_999px_rgba(244,63,94,0.22)]'
+      : 'border-emerald-400/90 shadow-[0_0_0_999px_rgba(0,0,0,0.28)]';
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] bg-slate-950/90 flex items-center justify-center overflow-hidden"
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+        paddingLeft: '0.75rem',
+        paddingRight: '0.75rem',
+      }}
+      onPointerDown={() => {
+        // Garante desbloqueio do AudioContext no primeiro toque (iOS/Android Safari/Chrome)
+        if (beepEnabledRef.current) getOrCreateAudioContext();
+      }}
+    >
+      <div className="bg-white rounded-2xl w-full max-w-lg max-h-[calc(100dvh-1rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto p-3 sm:p-5 space-y-2.5 shadow-2xl">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-slate-800 min-w-0">
+            <Barcode className="w-5 h-5 text-blue-600 shrink-0" />
+            <span className="truncate text-sm sm:text-base">{title}</span>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {continuousScanning && displayedCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                {displayedCount} bipado{displayedCount > 1 ? 's' : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+              aria-label="Fechar leitor"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {cameraError ? (
@@ -266,70 +561,181 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({ open, 
             <Camera className="w-4 h-4 shrink-0" />
             <span>{cameraError}</span>
           </div>
-        ) : useFallbackLib ? (
-          <div className="rounded-xl overflow-hidden bg-black h-[min(34dvh,280px)] min-h-[160px] aspect-video flex items-center justify-center relative">
-            <div id={`barcode-reader-${readerDomId}`} className="w-full max-h-full" />
-            <div className="pointer-events-none absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
-          </div>
         ) : (
-          <div className="relative rounded-xl overflow-hidden bg-black h-[min(38dvh,320px)] min-h-[180px]">
-            <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
-            <div className="absolute inset-x-[8%] top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-400/90 rounded-lg shadow-[0_0_0_999px_rgba(0,0,0,0.18)]" />
-            <div className="absolute bottom-2 left-0 right-0 text-center text-xs text-white drop-shadow">Centralize o código dentro da moldura</div>
+          <div className="relative rounded-xl overflow-hidden bg-black h-[min(40dvh,320px)] min-h-[190px] flex items-center justify-center">
+            {useFallbackLib ? (
+              <div id={`barcode-reader-${readerDomId}`} className="w-full max-h-full" />
+            ) : (
+              <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
+            )}
+
+            {/* Moldura de foco ampliada + linha laser */}
+            <div
+              className={`pointer-events-none absolute inset-x-[7%] top-1/2 -translate-y-1/2 h-[min(126px,52%)] border-2 rounded-xl transition-colors duration-150 ${reticleColor}`}
+            >
+              <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 h-0.5 bg-emerald-400/80 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse" />
+            </div>
+
+            {/* Controles rápidos sobre a câmera (Lanterna + Zoom) */}
+            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+              {zoomLevels.length > 1 && (
+                <div className="flex items-center gap-0.5 bg-slate-950/70 backdrop-blur-xs rounded-lg p-1 border border-white/15">
+                  <ZoomIn className="w-3.5 h-3.5 text-slate-300 mx-1" />
+                  {zoomLevels.map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => {
+                        void applyZoom(z);
+                      }}
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-bold transition ${
+                        currentZoom === z
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-white/90 hover:bg-white/15'
+                      }`}
+                    >
+                      {z}x
+                    </button>
+                  ))}
+                </div>
+              )}
+              {torchSupported && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void toggleTorch();
+                  }}
+                  className={`p-2 rounded-lg backdrop-blur-xs border transition ${
+                    torchOn
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-slate-950/70 text-white border-white/15 hover:bg-slate-900'
+                  }`}
+                  title={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
+                  aria-label={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
+                >
+                  {torchOn ? <Flashlight className="w-4 h-4" /> : <FlashlightOff className="w-4 h-4" />}
+                </button>
+              )}
+            </div>
+
+            <div className="pointer-events-none absolute bottom-2 left-0 right-0 text-center text-[11px] text-white/95 drop-shadow px-3">
+              Centralize EAN-8, EAN-13, UPC ou GTIN-14 (caixa) dentro da moldura
+            </div>
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-slate-500"><ScanLine className="w-4 h-4 shrink-0" /> Leia o código de barras inteiro, com boa iluminação e sem inclinar a embalagem.</div>
-          <button
-            type="button"
-            onClick={() => { void activateBeep(); }}
-            className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${beepEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}
+        {/* Banner de feedback da última leitura (ideal no modo contínuo) */}
+        {lastScan && (
+          <div
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+              lastScan.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
           >
-            {beepEnabled ? 'Bip ativado' : 'Ativar / testar som do scanner'}
-          </button>
+            {lastScan.ok ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            )}
+            <div className="min-w-0 flex-1 truncate">
+              {lastScan.label ? `${lastScan.label} (${lastScan.code})` : `Código lido: ${lastScan.code}`}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-xs sm:text-sm text-slate-700 font-medium select-none cursor-pointer">
+            <input
+              type="checkbox"
+              checked={continuousScanning}
+              onChange={(e) => toggleContinuous(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 accent-blue-600"
+            />
+            <span>Leitura contínua</span>
+          </label>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleBeep}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                beepEnabled
+                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {beepEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              {beepEnabled ? 'Bip ativo' : 'Bip mudo'}
+            </button>
+            {continuousScanning && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+              >
+                Concluir{displayedCount > 0 ? ` (${displayedCount})` : ''}
+              </button>
+            )}
+          </div>
         </div>
 
-        <label className="flex items-center gap-2 text-sm text-slate-700 select-none">
-          <input
-            type="checkbox"
-            checked={continuousScanning}
-            onChange={(e) => {
-              continuousScanningRef.current = e.target.checked;
-              setContinuousScanning(e.target.checked);
-            }}
-            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-          />
-          <span>Manter câmera aberta para leitura contínua</span>
-        </label>
+        <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+          <ScanLine className="w-3.5 h-3.5 shrink-0" />
+          <span>Dica: em prateleiras escuras ative a lanterna; para códigos pequenos use o zoom 1.5x ou 2x.</span>
+        </div>
 
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            const code = manualEan.replace(/\D/g, '');
+            const code = normalizeProductGtin(manualEan);
             if (isValidProductGtin(code)) {
-              onDetected(code);
-              setManualEan('');
-              onClose();
+              setManualError('');
+              let result: BarcodeScanFeedback | void;
+              try {
+                result = await onDetected(code);
+              } catch {
+                result = { ok: false, label: 'Erro ao buscar código' };
+              }
+              const isOk = result ? result.ok !== false : true;
+              playScannerTone(isOk);
+              setLastScan({ code, ok: isOk, label: result?.label });
+              if (isOk) {
+                setSessionCount((c) => c + 1);
+                setManualEan('');
+                if (!continuousScanning) onClose();
+              }
             } else {
-              setManualError('EAN inválido. Confira os dígitos e tente novamente.');
+              setManualError('EAN/GTIN inválido (use 8, 12, 13 ou 14 dígitos válidos).');
             }
           }}
           className="flex gap-2"
         >
           <input
             type="text"
+            inputMode="numeric"
             value={manualEan}
-            onChange={(e) => { setManualEan(e.target.value); setManualError(''); }}
-            placeholder="Ou digite o EAN (ex: 7891000100101)"
+            onChange={(e) => {
+              setManualEan(e.target.value);
+              setManualError('');
+            }}
+            placeholder="Ou digite o EAN/GTIN (ex: 7892840819590)"
             className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700">
+          <button
+            type="submit"
+            className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700"
+          >
             Buscar
           </button>
         </form>
-        {manualError && <p className="text-xs text-red-600" role="alert">{manualError}</p>}
+        {manualError && (
+          <p className="text-xs text-red-600 font-medium" role="alert">
+            {manualError}
+          </p>
+        )}
       </div>
-    </div>
-  ), document.body);
+    </div>,
+    document.body
+  );
 };

@@ -1,5 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, clearMemoryApiCache } from '../services/api';
+import {
+  apiFetch,
+  clearMemoryApiCache,
+  clearStoredAuth,
+  getStoredAuthToken,
+  getStoredAuthUser,
+  getStoredRememberMe,
+  saveStoredAuth,
+} from '../services/api';
 import { clearAuthCaches } from '../services/offlineDb';
 
 export interface User {
@@ -13,64 +21,60 @@ export interface User {
   phone?: string;
 }
 
-export interface ProvisionalCertificate {
-  serial: string;
-  tipo: string;
-  sistema: string;
-  promotor: string;
-  cidade: string;
-  uf: string;
-  email: string;
-  emitido_em: string;
-  status: string;
-  algoritmo: string;
-  assinatura_digital: string;
-}
-
 interface AuthContextType {
   user: User | null;
-  certificate: ProvisionalCertificate | null;
-  loginDisabled: boolean;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  importCertificateFile: (file: File) => Promise<{ valid: boolean; message: string }>;
-  downloadCertificate: () => void;
+  sessionExpired: boolean;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
+  updateProfile: (data: { name?: string; phone?: string; region?: string }) => Promise<User>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   logout: () => void;
 }
+
+const LAST_EMAIL_KEY = 'merchpro_last_email';
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
 function clearSession() {
-  localStorage.removeItem('merchpro_token');
-  localStorage.removeItem('merchpro_user');
+  clearStoredAuth();
   clearMemoryApiCache();
   void clearAuthCaches();
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const saved = localStorage.getItem('merchpro_user');
-      const token = localStorage.getItem('merchpro_token');
-      return saved && token ? JSON.parse(saved) as User : null;
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState<User | null>(() => getStoredAuthUser<User>());
   const [loading, setLoading] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
-  const validateSession = useCallback(async () => {
-    const token = localStorage.getItem('merchpro_token');
+  const validateAndRefreshSession = useCallback(async () => {
+    const token = getStoredAuthToken();
     if (!token) {
       setUser(null);
       return;
     }
     if (!navigator.onLine) return;
 
+    const rememberMe = getStoredRememberMe();
+    try {
+      const refreshed = await apiFetch<{ token: string; user: User; rememberMe?: boolean }>('/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ rememberMe }),
+      });
+      if (refreshed?.token && refreshed?.user) {
+        saveStoredAuth(refreshed.token, refreshed.user, refreshed.rememberMe ?? rememberMe);
+        setUser(refreshed.user);
+        setSessionExpired(false);
+        return;
+      }
+    } catch {
+      // Fallback para /auth/me caso backend ainda não exponha /auth/refresh ou erro temporário.
+    }
+
+    if (!getStoredAuthToken()) return;
     try {
       const response = await apiFetch<{ user: User }>('/auth/me');
       if (response?.user) {
-        localStorage.setItem('merchpro_user', JSON.stringify(response.user));
+        saveStoredAuth(getStoredAuthToken()!, response.user, rememberMe);
         setUser(response.user);
       } else {
         clearSession();
@@ -85,38 +89,64 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const onExpired = () => {
       clearSession();
       setUser(null);
+      setSessionExpired(true);
     };
     window.addEventListener('auth-expired', onExpired);
-    void validateSession();
+    void validateAndRefreshSession();
     return () => window.removeEventListener('auth-expired', onExpired);
-  }, [validateSession]);
+  }, [validateAndRefreshSession]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string, rememberMe = true) => {
     setLoading(true);
     try {
-      const response = await apiFetch<{ token: string; user: User }>('/auth/login', {
+      const cleanEmail = email.trim().toLowerCase();
+      const response = await apiFetch<{ token: string; user: User; rememberMe?: boolean }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: cleanEmail, password, rememberMe }),
       });
-      localStorage.setItem('merchpro_token', response.token);
-      localStorage.setItem('merchpro_user', JSON.stringify(response.user));
+      const persist = response.rememberMe ?? rememberMe;
+      saveStoredAuth(response.token, response.user, persist);
+      try {
+        localStorage.setItem(LAST_EMAIL_KEY, cleanEmail);
+      } catch {
+        // ignore storage quota
+      }
+      setSessionExpired(false);
       setUser(response.user);
     } finally {
       setLoading(false);
     }
   };
 
-  const importCertificateFile = async (_file: File) => ({
-    valid: false,
-    message: 'Certificados provisórios foram desativados. Entre com seu e-mail e senha.',
-  });
+  const updateProfile = async (data: { name?: string; phone?: string; region?: string }) => {
+    const response = await apiFetch<{ user: User }>('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    const token = getStoredAuthToken();
+    if (token && response?.user) {
+      saveStoredAuth(token, response.user, getStoredRememberMe());
+    }
+    setUser(response.user);
+    return response.user;
+  };
 
-  const downloadCertificate = () => {
-    // Certificados provisórios não são mais emitidos ou utilizados para autenticação.
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    const response = await apiFetch<{ success: boolean; token?: string; rememberMe?: boolean }>(
+      '/auth/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      }
+    );
+    if (response?.token && user) {
+      saveStoredAuth(response.token, user, response.rememberMe ?? getStoredRememberMe());
+    }
   };
 
   const logout = () => {
     clearSession();
+    setSessionExpired(false);
     setUser(null);
   };
 
@@ -124,12 +154,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         user,
-        certificate: null,
-        loginDisabled: false,
         loading,
+        sessionExpired,
         login,
-        importCertificateFile,
-        downloadCertificate,
+        updateProfile,
+        changePassword,
         logout,
       }}
     >

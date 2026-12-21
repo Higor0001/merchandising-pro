@@ -20,6 +20,20 @@ function getJwtSecret() {
   return ephemeralDevSecret;
 }
 
+const DEFAULT_REMEMBER_TTL = '30d';
+const DEFAULT_SESSION_TTL = '24h';
+
+function signAuthToken(user, options = {}) {
+  const rememberMe = options.rememberMe !== false;
+  const expiresIn = rememberMe ? DEFAULT_REMEMBER_TTL : DEFAULT_SESSION_TTL;
+  const token = jwt.sign(
+    { id: Number(user.id), role: user.role, rememberMe },
+    getJwtSecret(),
+    { expiresIn }
+  );
+  return { token, rememberMe, expiresIn };
+}
+
 async function authenticate(req, res, next) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
@@ -43,12 +57,13 @@ async function authenticate(req, res, next) {
     const users = await col('users');
     const user = await users.findOne(
       { id: Number(payload.id) },
-      { projection: { _id: 0, id: 1, name: 1, email: 1, role: 1, region: 1, city: 1, title: 1, active: 1 } }
+      { projection: { _id: 0, id: 1, name: 1, email: 1, role: 1, region: 1, city: 1, title: 1, phone: 1, active: 1 } }
     );
     if (!user || !user.active) {
       return res.status(401).json({ error: 'Usuário inativo ou não encontrado.' });
     }
     req.user = user;
+    req.auth = { rememberMe: payload.rememberMe !== false };
     return next();
   } catch {
     return res.status(401).json({ error: 'Token inválido ou expirado.' });
@@ -84,6 +99,7 @@ async function logAudit(user, action, entity, entityId = null, details = '') {
 
 module.exports = {
   getJwtSecret,
+  signAuthToken,
   authenticate,
   authorize,
   logAudit,

@@ -148,11 +148,13 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
       if (result.allProducts !== products) setProducts(result.allProducts);
       if (!result.product) {
         toast('err', `EAN ${ean} não encontrado no catálogo desta loja.`);
-        return;
+        return { ok: false, label: 'EAN não encontrado no catálogo' };
       }
-      setRuptureScannedIds((current) => current.includes(result.product!.id) ? current : [...current, result.product!.id]);
+      setRuptureScannedIds((current) => (current.includes(result.product!.id) ? current : [...current, result.product!.id]));
+      return { ok: true, label: result.product.name };
     } catch (err: any) {
       toast('err', err.message || 'Não foi possível localizar o produto no catálogo.');
+      return { ok: false, label: 'Erro ao localizar produto' };
     }
   };
 
@@ -287,7 +289,14 @@ export const CampaignsAndOccurrencesPage: React.FC<{ mode: 'campanhas' | 'ruptur
   if (mode === 'rupturas') {
     return (
       <div className="space-y-5">
-        <BarcodeScannerModal open={ruptureScannerOpen} onClose={() => setRuptureScannerOpen(false)} onDetected={handleRuptureBarcode} />
+        <BarcodeScannerModal
+          open={ruptureScannerOpen}
+          onClose={() => setRuptureScannerOpen(false)}
+          onDetected={handleRuptureBarcode}
+          defaultContinuous
+          title="Conferência de Rupturas"
+          scannedCount={ruptureScannedIds.length}
+        />
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-extrabold text-slate-900">Conferência de Rupturas</h1>

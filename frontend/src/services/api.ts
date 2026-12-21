@@ -15,6 +15,48 @@ const PERMANENT_HTTP_ERRORS = new Set([400, 403, 404, 409, 422]);
 const memoryApiCache = new Map<string, any>();
 const inFlightGets = new Map<string, Promise<any>>();
 
+const AUTH_TOKEN_KEY = 'merchpro_token';
+const AUTH_USER_KEY = 'merchpro_user';
+const AUTH_REMEMBER_KEY = 'merchpro_remember';
+
+export function getStoredAuthToken(): string | null {
+  return localStorage.getItem(AUTH_TOKEN_KEY) || sessionStorage.getItem(AUTH_TOKEN_KEY);
+}
+
+export function getStoredAuthUser<T = any>(): T | null {
+  try {
+    const raw =
+      (localStorage.getItem(AUTH_TOKEN_KEY) ? localStorage.getItem(AUTH_USER_KEY) : null) ||
+      (sessionStorage.getItem(AUTH_TOKEN_KEY) ? sessionStorage.getItem(AUTH_USER_KEY) : null);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredRememberMe(): boolean {
+  if (localStorage.getItem(AUTH_TOKEN_KEY)) return true;
+  if (sessionStorage.getItem(AUTH_TOKEN_KEY)) return false;
+  return localStorage.getItem(AUTH_REMEMBER_KEY) !== '0';
+}
+
+export function saveStoredAuth(token: string, user: unknown, rememberMe: boolean): void {
+  const target = rememberMe ? localStorage : sessionStorage;
+  const other = rememberMe ? sessionStorage : localStorage;
+  other.removeItem(AUTH_TOKEN_KEY);
+  other.removeItem(AUTH_USER_KEY);
+  target.setItem(AUTH_TOKEN_KEY, token);
+  target.setItem(AUTH_USER_KEY, JSON.stringify(user));
+  localStorage.setItem(AUTH_REMEMBER_KEY, rememberMe ? '1' : '0');
+}
+
+export function clearStoredAuth(): void {
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+  localStorage.removeItem(AUTH_USER_KEY);
+  sessionStorage.removeItem(AUTH_TOKEN_KEY);
+  sessionStorage.removeItem(AUTH_USER_KEY);
+}
+
 /**
  * Lê instantaneamente o último snapshot salvo (memória -> IndexedDB) para pintura imediata (Stale-While-Revalidate).
  */
@@ -78,7 +120,7 @@ export async function syncOfflineQueue(): Promise<{
     };
   }
 
-  const token = localStorage.getItem('merchpro_token');
+  const token = getStoredAuthToken();
   let synced = 0;
   let failed = 0;
   let permanentFailed = 0;
@@ -108,8 +150,7 @@ export async function syncOfflineQueue(): Promise<{
       });
 
       if (res.status === 401) {
-        localStorage.removeItem('merchpro_token');
-        localStorage.removeItem('merchpro_user');
+        clearStoredAuth();
         window.dispatchEvent(new Event('auth-expired'));
         failed++;
         break;
@@ -152,7 +193,7 @@ export async function syncOfflineQueue(): Promise<{
 
 export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const url = path.startsWith('/api') ? path : `/api${path}`;
-  const token = localStorage.getItem('merchpro_token');
+  const token = getStoredAuthToken();
   const isFormData = options.body instanceof FormData;
   const method = (options.method || 'GET').toUpperCase();
 
@@ -169,9 +210,8 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
         fetchInit.signal = AbortSignal.timeout(20000);
       }
       const res = await fetch(url, fetchInit);
-      if (res.status === 401) {
-        localStorage.removeItem('merchpro_token');
-        localStorage.removeItem('merchpro_user');
+      if (res.status === 401 && !url.endsWith('/auth/login')) {
+        clearStoredAuth();
         memoryApiCache.clear();
         window.dispatchEvent(new Event('auth-expired'));
       }

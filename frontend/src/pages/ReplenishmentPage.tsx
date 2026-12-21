@@ -157,11 +157,14 @@ export const ReplenishmentPage: React.FC = () => {
         });
         setSeparationItems(Array.isArray(result?.items) ? result.items : []);
         toast('ok', result?.duplicate ? 'Esse produto já está na lista de separação.' : `Adicionado à separação: ${product.name}`);
+        return { ok: true, label: result?.duplicate ? `${product.name} (já na lista)` : product.name };
       } else {
         toast('err', `Produto com EAN ${ean} não encontrado no catálogo.`);
+        return { ok: false, label: 'EAN não encontrado no catálogo' };
       }
     } catch (err: any) {
       toast('err', err.message || `Produto com EAN ${ean} não encontrado no catálogo.`);
+      return { ok: false, label: 'Erro ao localizar produto' };
     }
   };
 
@@ -538,7 +541,14 @@ export const ReplenishmentPage: React.FC = () => {
         </table>
       </div>
 
-      <BarcodeScannerModal open={scannerOpen} onClose={() => setScannerOpen(false)} onDetected={handleBarcode} />
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={handleBarcode}
+        defaultContinuous
+        title="Bipar Produtos para Separação"
+        scannedCount={separationItems.length}
+      />
     </div>
   );
 };

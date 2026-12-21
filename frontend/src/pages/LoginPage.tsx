@@ -1,20 +1,61 @@
-import React, { useState } from 'react';
-import { Store, Lock, Mail, ArrowRight, Sparkles, Camera, WifiOff, PackageSearch } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Store,
+  Lock,
+  Mail,
+  ArrowRight,
+  Sparkles,
+  Camera,
+  WifiOff,
+  PackageSearch,
+  Eye,
+  EyeOff,
+  Clock,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const IS_DEV = import.meta.env.DEV;
+const LAST_EMAIL_KEY = 'merchpro_last_email';
+
+function getInitialEmail(): string {
+  try {
+    const saved = localStorage.getItem(LAST_EMAIL_KEY);
+    if (saved) return saved;
+  } catch {
+    // ignore storage access errors
+  }
+  return IS_DEV ? 'promotor@merchandising.com' : '';
+}
 
 export const LoginPage: React.FC = () => {
-  const { login, loading } = useAuth();
-  const [email, setEmail] = useState(IS_DEV ? 'promotor@merchandising.com' : '');
+  const { login, loading, sessionExpired } = useAuth();
+  const [email, setEmail] = useState(getInitialEmail);
   const [password, setPassword] = useState(IS_DEV ? '123456' : '');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!isOnline) {
+      setError('Sem conexão com a internet. Conecte-se para fazer login pela primeira vez.');
+      return;
+    }
     try {
-      await login(email, password);
+      await login(email.trim(), password, rememberMe);
     } catch (err: any) {
       setError(err.message || 'Erro ao autenticar');
     }
@@ -77,7 +118,7 @@ export const LoginPage: React.FC = () => {
         </div>
 
         {/* Right Form Card */}
-        <div className="lg:col-span-6 p-6 sm:p-9 flex flex-col justify-center space-y-6 bg-white">
+        <div className="lg:col-span-6 p-6 sm:p-9 flex flex-col justify-center space-y-5 bg-white">
           <div className="space-y-1.5 text-center lg:text-left">
             <div className="lg:hidden inline-flex items-center justify-center w-13 h-13 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-600/30 mb-1">
               <Store className="w-6 h-6" />
@@ -86,23 +127,41 @@ export const LoginPage: React.FC = () => {
             <p className="text-sm text-slate-500">Entre com suas credenciais para iniciar sua rota.</p>
           </div>
 
+          {!isOnline && (
+            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Dispositivo offline. É preciso estar conectado para autenticar.</span>
+            </div>
+          )}
+
+          {sessionExpired && !error && (
+            <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200 text-blue-800 text-xs font-bold flex items-center gap-2">
+              <Clock className="w-4 h-4 shrink-0" />
+              <span>Sua sessão expirou. Entre novamente para continuar sua operação.</span>
+            </div>
+          )}
+
           {error && (
-            <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+            <div role="alert" className="p-3 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1">
-              <label className="block text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
+              <label htmlFor="login-email" className="block text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
                 E-mail corporativo
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
+                  id="login-email"
                   type="email"
                   required
                   autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   placeholder="seu.email@empresa.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -112,26 +171,45 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <div className="space-y-1">
-              <label className="block text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
+              <label htmlFor="login-password" className="block text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
                 Senha
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
                   placeholder="Digite sua senha"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 border border-slate-200 bg-slate-50/70 focus:bg-white rounded-2xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition"
+                  className="w-full pl-10 pr-11 py-3 border border-slate-200 bg-slate-50/70 focus:bg-white rounded-2xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600"
+                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
+            <label className="flex items-center gap-2.5 text-xs text-slate-600 font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 accent-blue-600"
+              />
+              <span>Manter conectado neste dispositivo (30 dias)</span>
+            </label>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !isOnline}
               className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition disabled:opacity-60 text-sm"
             >
               <span>{loading ? 'Autenticando...' : 'Acessar Plataforma'}</span>

@@ -26,12 +26,14 @@ import {
   Bot,
   Search,
   PackageSearch,
-  ShieldCheck,
-  Download,
-  Upload,
+  KeyRound,
+  Eye,
+  EyeOff,
+  UserCog,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOffline } from '../context/OfflineContext';
+import { useToast } from '../context/ToastContext';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
 export const MENU_GROUPS = [
@@ -124,10 +126,61 @@ export const Layout: React.FC<LayoutProps> = ({
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [certModalOpen, setCertModalOpen] = useState(false);
-  const [certStatusMsg, setCertStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const { user, certificate, logout, loginDisabled, downloadCertificate, importCertificateFile } = useAuth();
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: '', phone: '', region: '' });
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [showPassFields, setShowPassFields] = useState(false);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const { user, logout, updateProfile, changePassword } = useAuth();
   const { isOnline, pendingCount, failedCount, syncNow, retryFailed, clearFailed, syncing } = useOffline();
+  const { toast } = useToast();
+
+  const openAccountModal = () => {
+    setProfileForm({
+      name: user?.name || '',
+      phone: user?.phone || '',
+      region: user?.region || '',
+    });
+    setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    setShowPassFields(false);
+    setAccountModalOpen(true);
+    setMobileOpen(false);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingAccount(true);
+    try {
+      await updateProfile(profileForm);
+      toast('ok', 'Dados do perfil atualizados!');
+    } catch (err: any) {
+      toast('err', err.message || 'Erro ao atualizar perfil.');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passwordForm.newPassword.length < 6) {
+      toast('err', 'A nova senha deve ter no mínimo 6 caracteres.');
+      return;
+    }
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      toast('err', 'A confirmação da nova senha não confere.');
+      return;
+    }
+    setSavingAccount(true);
+    try {
+      await changePassword(passwordForm.currentPassword, passwordForm.newPassword);
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      toast('ok', 'Senha alterada com sucesso!');
+    } catch (err: any) {
+      toast('err', err.message || 'Erro ao alterar senha.');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
 
   const isManager = user?.role === 'admin' || user?.role === 'supervisor';
 
@@ -265,16 +318,14 @@ export const Layout: React.FC<LayoutProps> = ({
               title={isOnline ? 'Conectado' : 'Offline'}
             />
           </div>
-          {loginDisabled && (
-            <button
-              type="button"
-              onClick={() => setCertModalOpen(true)}
-              className="w-full px-2 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-bold text-emerald-300 flex items-center gap-1.5 transition text-left"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Certificado Digital Ativo • Ver</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={openAccountModal}
+            className="w-full px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-bold text-slate-200 flex items-center gap-1.5 transition text-left"
+          >
+            <UserCog className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+            <span className="truncate">Minha Conta &amp; Alterar Senha</span>
+          </button>
         </div>
 
         {/* Grouped Navigation */}
@@ -328,25 +379,14 @@ export const Layout: React.FC<LayoutProps> = ({
               Sincronizar ({pendingCount} pendente{pendingCount > 1 ? 's' : ''})
             </button>
           )}
-          {loginDisabled ? (
-            <button
-              type="button"
-              onClick={() => setCertModalOpen(true)}
-              className="w-full py-2 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 hover:text-white text-xs font-bold flex items-center justify-center gap-2 transition border border-emerald-500/30"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              Certificado Digital (Higor)
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={logout}
-              className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-red-600/90 text-slate-300 hover:text-white text-xs font-bold flex items-center justify-center gap-2 transition border border-slate-800"
-            >
-              <LogOut className="w-4 h-4" />
-              Sair da Conta
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={logout}
+            className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-red-600/90 text-slate-300 hover:text-white text-xs font-bold flex items-center justify-center gap-2 transition border border-slate-800"
+          >
+            <LogOut className="w-4 h-4" />
+            Sair da Conta
+          </button>
         </div>
       </aside>
 
@@ -382,17 +422,15 @@ export const Layout: React.FC<LayoutProps> = ({
               </kbd>
             </button>
 
-            {loginDisabled && (
-              <button
-                type="button"
-                onClick={() => setCertModalOpen(true)}
-                className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
-                title="Visualizar Certificado Digital Provisório inserido no site"
-              >
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Promotor: {certificate?.promotor || 'Higor'} • {certificate?.cidade || 'Cachoeiro de Itapemirim'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={openAccountModal}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 border border-slate-200/80 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              title="Editar perfil ou alterar senha"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+              <span>Conta</span>
+            </button>
 
             <button
               type="button"
@@ -482,105 +520,115 @@ export const Layout: React.FC<LayoutProps> = ({
         isManager={isManager}
       />
 
-      {/* Modal do Certificado Digital Provisório inserido no site */}
-      {certModalOpen && certificate && (
+      {/* Modal Minha Conta & Alterar Senha */}
+      {accountModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setCertModalOpen(false)}
+          onClick={() => setAccountModalOpen(false)}
         >
           <div
-            className="max-w-lg w-full bg-white rounded-3xl overflow-hidden shadow-2xl border-2 border-blue-600"
+            className="max-w-md w-full max-h-[90dvh] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-slate-200"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="bg-gradient-to-r from-slate-950 to-blue-700 text-white p-5 flex items-start justify-between gap-3">
+            <div className="bg-slate-950 text-white p-5 flex items-center justify-between gap-3">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider mb-2">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Certificado Digital Ativo no Site
-                </div>
-                <h3 className="font-display text-lg font-extrabold">CERTIFICADO DIGITAL PROVISÓRIO</h3>
-                <p className="text-xs text-slate-300">Acesso direto liberado • Tela de login desativada</p>
+                <h3 className="font-display text-base font-extrabold">Minha Conta &amp; Segurança</h3>
+                <p className="text-xs text-slate-300">{user?.email} • {roleLabels[user?.role || 'promotor']}</p>
               </div>
               <button
                 type="button"
-                onClick={() => setCertModalOpen(false)}
+                onClick={() => setAccountModalOpen(false)}
                 className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+                aria-label="Fechar"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 border-l-4 border-l-blue-600">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Promotor</div>
-                  <div className="text-lg font-extrabold text-slate-900 mt-0.5">{certificate.promotor}</div>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 border-l-4 border-l-emerald-600">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Cidade</div>
-                  <div className="text-lg font-extrabold text-slate-900 mt-0.5">{certificate.cidade}</div>
-                </div>
-              </div>
-
-              <div className="text-xs space-y-1.5 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500 font-semibold">Número de Série:</span>
-                  <span className="font-bold text-slate-900">{certificate.serial}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500 font-semibold">Estado:</span>
-                  <span className="font-bold text-slate-900">Espírito Santo ({certificate.uf})</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500 font-semibold">Status:</span>
-                  <span className="font-bold text-emerald-700">{certificate.status}</span>
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
-                  Assinatura Digital ({certificate.algoritmo})
-                </div>
-                <div className="p-3 rounded-xl bg-slate-950 text-sky-400 font-mono text-[11px] break-all">
-                  {certificate.assinatura_digital}
-                </div>
-              </div>
-
-              {certStatusMsg && (
-                <div
-                  className={`p-2.5 rounded-xl text-xs font-semibold ${
-                    certStatusMsg.ok
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-rose-50 text-rose-800 border border-rose-200'
-                  }`}
-                >
-                  {certStatusMsg.text}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={downloadCertificate}
-                  className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" /> Baixar Certificado (.crt)
-                </button>
-                <label className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" /> Verificar arquivo (.crt)
+            <div className="p-5 space-y-5">
+              <form onSubmit={handleSaveProfile} className="space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Dados do Perfil</div>
+                <input
+                  required
+                  placeholder="Nome completo"
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
-                    type="file"
-                    accept=".crt,.pem,.txt"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!f) return;
-                      const res = await importCertificateFile(f);
-                      setCertStatusMsg({ ok: res.valid, text: res.message });
-                    }}
+                    placeholder="Telefone / WhatsApp"
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, phone: e.target.value }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
                   />
-                </label>
-              </div>
+                  <input
+                    placeholder="Região"
+                    value={profileForm.region}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, region: e.target.value }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingAccount}
+                  className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold rounded-xl disabled:opacity-60"
+                >
+                  Salvar Perfil
+                </button>
+              </form>
+
+              <form onSubmit={handleChangePassword} className="space-y-3 pt-4 border-t border-slate-200">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-blue-600" /> Alterar Senha
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPassFields((v) => !v)}
+                    className="text-xs text-blue-600 font-semibold inline-flex items-center gap-1"
+                  >
+                    {showPassFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showPassFields ? 'Ocultar' : 'Mostrar'}
+                  </button>
+                </div>
+                <input
+                  required
+                  type={showPassFields ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="Senha atual"
+                  value={passwordForm.currentPassword}
+                  onChange={(e) => setPasswordForm((f) => ({ ...f, currentPassword: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                />
+                <input
+                  required
+                  minLength={6}
+                  type={showPassFields ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="Nova senha (mín. 6 caracteres)"
+                  value={passwordForm.newPassword}
+                  onChange={(e) => setPasswordForm((f) => ({ ...f, newPassword: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                />
+                <input
+                  required
+                  minLength={6}
+                  type={showPassFields ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="Confirmar nova senha"
+                  value={passwordForm.confirmPassword}
+                  onChange={(e) => setPasswordForm((f) => ({ ...f, confirmPassword: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={savingAccount}
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl disabled:opacity-60"
+                >
+                  Atualizar Senha
+                </button>
+              </form>
             </div>
           </div>
         </div>

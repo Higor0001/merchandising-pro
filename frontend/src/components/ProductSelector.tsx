@@ -46,18 +46,21 @@ export const ProductSelector: React.FC<ProductSelectorProps> = ({
 
   const handleBarcodeDetected = async (ean: string) => {
     const q = ean.trim();
-    if (!q) return;
+    if (!q) return { ok: false, label: 'Código vazio' };
     try {
       const { product, allProducts } = await findProductByEanInCatalog(q, products);
       onCatalogUpdated?.(allProducts);
       if (product) {
         onChange(String(product.id));
         onNotify?.('ok', `Produto identificado: ${product.name}`);
+        return { ok: true, label: product.name };
       } else {
         onNotify?.('err', `Produto com EAN ${q} não encontrado no catálogo.`);
+        return { ok: false, label: 'Produto não encontrado no catálogo' };
       }
     } catch (err: any) {
       onNotify?.('err', err.message || 'Erro ao buscar EAN no catálogo.');
+      return { ok: false, label: 'Erro ao buscar EAN' };
     }
   };
 
