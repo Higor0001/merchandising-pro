@@ -721,7 +721,7 @@ router.post('/visits/:id/evidences', upload.single('photo'), async (req, res, ne
       console.error('Aviso ao aplicar marca d\'água na evidência:', wmErr.message);
     }
 
-    const photoUrl = await saveFileToGridFS(fileToPersist);
+    const photoUrl = await saveFileToGridFS(fileToPersist, { storeName: store?.name });
 
     // Se for substituição direta de foto errada, apaga a anterior do site e do Telegram automaticamente
     let replacedTelegramDeleted = false;

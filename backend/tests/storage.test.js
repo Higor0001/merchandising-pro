@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   getS3Config,
   isS3Configured,
+  slugifyStoreFolder,
   buildS3ObjectKey,
   buildPublicS3Url,
   getActiveStorageProvider,
@@ -38,11 +39,20 @@ test('isS3Configured e getS3Config aceitam Cloudflare R2 (S3_* e R2_*) e Amazon 
   assert.equal(getActiveStorageProvider({}), 'MongoDB GridFS');
 });
 
-test('buildS3ObjectKey organiza fotos por ano/mês e sanitiza path traversal', () => {
+test('slugifyStoreFolder e buildS3ObjectKey organizam fotos por supermercado e ano/mês', () => {
+  assert.equal(slugifyStoreFolder('27.473.669 | CASAGRANDE - GUANDU'), 'casagrande-guandu');
+  assert.equal(slugifyStoreFolder('27.735.448 | OSVALDO PERIM - CAIÇARA'), 'osvaldo-perim-caicara');
+  assert.equal(slugifyStoreFolder('28.129.260 | DRIFT - INDEPENDÊNCIA'), 'drift-independencia');
+  assert.equal(slugifyStoreFolder(''), 'geral');
+
   const fixedDate = new Date('2026-12-21T06:00:00Z');
   assert.equal(
-    buildS3ObjectKey('../../foto gôndola!.jpg', { prefix: '/merchandising-pro/', date: fixedDate }),
-    'merchandising-pro/2026/12/foto_g_ndola_.jpg'
+    buildS3ObjectKey('../../foto gôndola!.jpg', {
+      prefix: '/merchandising-pro/',
+      storeName: '27.473.669 | CASAGRANDE - GUANDU',
+      date: fixedDate,
+    }),
+    'merchandising-pro/casagrande-guandu/2026/12/foto_g_ndola_.jpg'
   );
   assert.equal(
     buildS3ObjectKey('1797834000-123.webp', { prefix: '', date: fixedDate }),

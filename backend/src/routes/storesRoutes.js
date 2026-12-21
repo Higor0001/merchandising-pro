@@ -3,7 +3,7 @@ const path = require('node:path');
 const { col, nextId, nowStr } = require('../db/database');
 const { createDefaultChecklist } = require('../db/seed');
 const { authenticate, authorize, logAudit } = require('../middleware/auth');
-const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile } = require('../middleware/upload');
+const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile, ensureStorePhotoFolder } = require('../middleware/upload');
 const { sendPhotoToTelegram, deleteTelegramMessage } = require('../services/telegramService');
 const { applyAuditWatermark } = require('../services/imageAnnotator');
 const { canOperateVisit, parseUtcTimestamp, getBrazilDateStr } = require('../utils/security');
@@ -42,6 +42,7 @@ router.post('/stores', authorize('admin', 'supervisor'), async (req, res, next) 
       created_at: nowStr(),
     };
     await (await col('stores')).insertOne(doc);
+    await ensureStorePhotoFolder(doc.name);
     await logAudit(req.user, 'CREATE', 'stores', id, `Loja ${name} cadastrada`);
     res.status(201).json(doc);
   } catch (err) { next(err); }
@@ -70,6 +71,9 @@ router.put('/stores/:id', authorize('admin', 'supervisor'), async (req, res, nex
       active: b.active !== undefined ? (b.active ? 1 : 0) : existing.active,
     };
     await stores.updateOne({ id: sid }, { $set: updated });
+    if (updated.name && updated.name !== existing.name) {
+      await ensureStorePhotoFolder(updated.name);
+    }
     await logAudit(req.user, 'UPDATE', 'stores', sid, `Loja ${existing.name} atualizada`);
     res.json(await stores.findOne({ id: sid }, { projection: { _id: 0 } }));
   } catch (err) { next(err); }
@@ -432,7 +436,7 @@ router.post('/visits/:id/photos', upload.single('photo'), async (req, res, next)
     }
 
     const photos = JSON.parse(visit.photos_json || '[]');
-    const photoUrl = await saveFileToGridFS(fileToPersist);
+    const photoUrl = await saveFileToGridFS(fileToPersist, { storeName: store?.name });
 
     const tgRes = await sendPhotoToTelegram({
       filePath: fileForTelegram,

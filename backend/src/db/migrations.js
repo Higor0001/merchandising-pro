@@ -1,4 +1,5 @@
 const { col, nextId, nowStr } = require('./database');
+const { isS3Configured, ensureStorePhotoFolder } = require('../middleware/upload');
 
 let cachedCatalog = null;
 function getPepsicoCatalog() {
@@ -31,6 +32,7 @@ async function runIncrementalMigrations() {
             'migration_clean_pack_names_v4',
             'migration_uppercase_products_v5',
             'migration_replace_si5_with_nota_v6',
+            'migration_r2_store_folders_v1',
           ],
         },
       })
@@ -727,6 +729,26 @@ async function runIncrementalMigrations() {
         await countersCol.updateOne(
           { _id: 'migration_replace_si5_with_nota_v6' },
           { $set: { seq: bulkOps.length, migrated_at: migratedAt } },
+          { upsert: true }
+        );
+      }
+    }
+
+    // 10. Garantir pasta individual no Cloudflare R2 / S3 para cada supermercado cadastrado
+    if (isS3Configured() && !doneSet.has('migration_r2_store_folders_v1')) {
+      const storesList = await (await col('stores'))
+        .find({}, { projection: { _id: 0, id: 1, name: 1 } })
+        .toArray();
+      let created = 0;
+      for (const st of storesList) {
+        if (!st?.name) continue;
+        const res = await ensureStorePhotoFolder(st.name);
+        if (res) created++;
+      }
+      if (storesList.length > 0 && created > 0) {
+        await countersCol.updateOne(
+          { _id: 'migration_r2_store_folders_v1' },
+          { $set: { seq: created, migrated_at: nowStr() } },
           { upsert: true }
         );
       }

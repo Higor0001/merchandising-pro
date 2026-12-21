@@ -68,12 +68,54 @@ function getS3Client(env = process.env) {
   return cachedS3Client;
 }
 
-function buildS3ObjectKey(filename, { prefix = 'merchandising-pro', date = new Date() } = {}) {
+function slugifyStoreFolder(storeName) {
+  let raw = String(storeName || '').trim();
+  if (!raw) return 'geral';
+  // Remove código/CNPJ inicial no formato "27.473.669 | CASAGRANDE - GUANDU"
+  if (raw.includes('|')) {
+    const afterPipe = raw.split('|').slice(1).join(' ').trim();
+    if (afterPipe) raw = afterPipe;
+  }
+  const slug = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+  return slug || 'geral';
+}
+
+function buildS3ObjectKey(filename, { prefix = 'merchandising-pro', storeName = '', date = new Date() } = {}) {
   const safeName = path.basename(String(filename || 'photo.jpg')).replace(/[^a-zA-Z0-9._-]/g, '_');
   const year = String(date.getUTCFullYear());
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const cleanPrefix = String(prefix || '').replace(/^\/+|\/+$/g, '');
-  return cleanPrefix ? `${cleanPrefix}/${year}/${month}/${safeName}` : `${year}/${month}/${safeName}`;
+  const storeSlug = storeName ? slugifyStoreFolder(storeName) : '';
+  const parts = [cleanPrefix, storeSlug, year, month, safeName].filter(Boolean);
+  return parts.join('/');
+}
+
+async function ensureStorePhotoFolder(storeName) {
+  if (!isS3Configured() || !storeName) return null;
+  const cfg = getS3Config();
+  const client = getS3Client();
+  const storeSlug = slugifyStoreFolder(storeName);
+  const key = [cfg.prefix, storeSlug, '.keep'].filter(Boolean).join('/');
+  try {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: cfg.bucket,
+        Key: key,
+        Body: Buffer.from(`Pasta de fotos: ${storeName}\n`, 'utf8'),
+        ContentType: 'text/plain; charset=utf-8',
+      })
+    );
+    return { storeSlug, key };
+  } catch (err) {
+    console.warn(`Aviso ao criar pasta R2/S3 para "${storeName}":`, err.message);
+    return null;
+  }
 }
 
 function buildPublicS3Url(key, cfg) {
@@ -140,10 +182,13 @@ const upload = multer({
   limits: { fileSize: 20 * 1024 * 1024 },
 });
 
-async function uploadBufferToS3(buffer, filename, contentType) {
+async function uploadBufferToS3(buffer, filename, contentType, options = {}) {
   const cfg = getS3Config();
   const client = getS3Client();
-  const key = buildS3ObjectKey(filename, { prefix: cfg.prefix });
+  const key = buildS3ObjectKey(filename, {
+    prefix: cfg.prefix,
+    storeName: options.storeName || 'geral',
+  });
 
   await client.send(
     new PutObjectCommand({
@@ -198,7 +243,7 @@ async function deleteStoredPhoto(photoUrl) {
   }
 }
 
-async function saveFileToGridFS(file) {
+async function saveFileToGridFS(file, options = {}) {
   if (!file || !file.path) return '';
 
   // Confirma o formato pelos bytes reais, não apenas pela extensão ou pelo MIME enviado pelo cliente.
@@ -218,11 +263,11 @@ async function saveFileToGridFS(file) {
 
   const contentType = `image/${metadata.format}`;
 
-  // 1. Prioridade: Cloudflare R2 / Amazon S3 (armazenamento principal em CDN pública).
+  // 1. Prioridade: Cloudflare R2 / Amazon S3 (armazenamento principal em CDN pública por supermercado).
   if (isS3Configured()) {
     try {
       const buffer = await fs.promises.readFile(file.path);
-      return await uploadBufferToS3(buffer, file.filename, contentType);
+      return await uploadBufferToS3(buffer, file.filename, contentType, options);
     } catch (err) {
       console.error('S3/R2 upload error (tentando fallback):', err.message);
     }
@@ -231,8 +276,10 @@ async function saveFileToGridFS(file) {
   // 2. Fallback secundário: Cloudinary (caso S3/R2 não esteja configurado ou indisponível).
   if (isCloudinaryConfigured()) {
     try {
+      const storeSlug = options.storeName ? slugifyStoreFolder(options.storeName) : '';
+      const folder = storeSlug ? `merchandising-pro/${storeSlug}` : 'merchandising-pro';
       const res = await cloudinary.uploader.upload(file.path, {
-        folder: 'merchandising-pro',
+        folder,
         resource_type: 'image',
       });
       if (res?.secure_url) return res.secure_url;
@@ -286,8 +333,10 @@ module.exports = {
   cleanupUploadedFile,
   getS3Config,
   isS3Configured,
+  slugifyStoreFolder,
   buildS3ObjectKey,
   buildPublicS3Url,
+  ensureStorePhotoFolder,
   getActiveStorageProvider,
   getS3ObjectStream,
   deleteStoredPhoto,

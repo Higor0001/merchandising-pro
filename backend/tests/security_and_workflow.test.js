@@ -154,6 +154,7 @@ test('imageAnnotator normaliza box_2d e gera imagem HD demarcada válida', async
   assert.match(wm.watermarkText, /CASAGRANDE - GUANDU/);
   assert.match(wm.watermarkText, /Ilha Promocional/);
   assert.equal(wm.isPanoramic, false);
+  assert.equal(wm.usedVectorFont, true);
 
   // Teste específico de imagem panorâmica (3200x900, aspect ratio ~3.55)
   assert.equal(detectPanoramic(3200, 900), true);

@@ -133,7 +133,7 @@ router.post('/prices', upload.single('photo'), enforceVisitExecutionIntegrity, a
         // fallback original
       }
     }
-    const photoUrl = persistFile ? await saveFileToGridFS(persistFile) : '';
+    const photoUrl = persistFile ? await saveFileToGridFS(persistFile, { storeName: store?.name }) : '';
 
     const id = await nextId('price_checks');
     await (await col('price_checks')).insertOne({
@@ -444,7 +444,7 @@ router.post('/campaigns/:id/execute', upload.single('photo'), enforceVisitExecut
       }
     }
 
-    const photoUrl = persistFile ? await saveFileToGridFS(persistFile) : '';
+    const photoUrl = persistFile ? await saveFileToGridFS(persistFile, { storeName: store?.name }) : '';
     const id = await nextId('campaign_executions');
     await (await col('campaign_executions')).insertOne({
       id,
@@ -544,7 +544,7 @@ router.post('/occurrences', upload.single('photo'), enforceVisitExecutionIntegri
       }
     }
 
-    const photoUrl = persistFile ? await saveFileToGridFS(persistFile) : '';
+    const photoUrl = persistFile ? await saveFileToGridFS(persistFile, { storeName: store?.name }) : '';
     const id = await nextId('occurrences');
     await (await col('occurrences')).insertOne({
       id,
@@ -651,7 +651,7 @@ router.post('/ai/analyze-shelf', upload.single('photo'), async (req, res, next) 
       } catch {
         // fallback original
       }
-      imageUrl = await saveFileToGridFS(origToPersist);
+      imageUrl = await saveFileToGridFS(origToPersist, { storeName: store?.name });
     }
 
     const id = await nextId('ai_analyses');

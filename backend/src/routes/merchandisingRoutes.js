@@ -385,8 +385,8 @@ router.post(
         }
       }
 
-      const photoBefore = persistBefore ? await saveFileToGridFS(persistBefore) : '';
-      const photoAfter = persistAfter ? await saveFileToGridFS(persistAfter) : '';
+      const photoBefore = persistBefore ? await saveFileToGridFS(persistBefore, { storeName: store?.name }) : '';
+      const photoAfter = persistAfter ? await saveFileToGridFS(persistAfter, { storeName: store?.name }) : '';
 
       const id = await nextId('displays_exposures');
       await (await col('displays_exposures')).insertOne({
