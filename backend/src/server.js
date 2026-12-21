@@ -8,7 +8,7 @@ const multer = require('multer');
 const { seedIfEmpty } = require('./db/seed');
 const { runIncrementalMigrations } = require('./db/migrations');
 const { getGridFSBucket } = require('./db/database');
-const { uploadDir } = require('./middleware/upload');
+const { uploadDir, getActiveStorageProvider, getS3ObjectStream } = require('./middleware/upload');
 
 const authRoutes = require('./routes/auth');
 const storesRoutes = require('./routes/storesRoutes');
@@ -74,6 +74,27 @@ app.use('/api/auth/change-password', passwordChangeLimiter);
 
 const SAFE_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
+app.get('/uploads/s3/*', async (req, res) => {
+  const key = String(req.params[0] || '').replace(/^\/+/, '');
+  const ext = path.extname(key).toLowerCase();
+  if (!key || key.includes('..') || !SAFE_UPLOAD_EXTS.has(ext)) {
+    return res.status(400).json({ error: 'Tipo de arquivo não permitido.' });
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  try {
+    const obj = await getS3ObjectStream(key);
+    if (!obj || !obj.body) {
+      return res.status(404).json({ error: 'Imagem não encontrada.' });
+    }
+    res.setHeader('Content-Type', obj.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    obj.body.pipe(res);
+  } catch {
+    res.status(404).json({ error: 'Imagem não encontrada.' });
+  }
+});
+
 app.get('/uploads/:filename', async (req, res) => {
   const safeName = path.basename(req.params.filename);
   const ext = path.extname(safeName).toLowerCase();
@@ -107,6 +128,7 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     app: 'MERCHANDISING PRO API',
     database: process.env.MONGODB_URI ? 'MongoDB configurado' : 'MONGODB_URI ausente',
+    storage_provider: getActiveStorageProvider(),
     ai_provider: process.env.GROQ_API_KEY
       ? 'Groq Vision'
       : process.env.GEMINI_API_KEY

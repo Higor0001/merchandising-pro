@@ -4,7 +4,7 @@ const path = require('node:path');
 const { col, nextId, nowStr, getGridFSBucket } = require('../db/database');
 const { authenticate, authorize, logAudit } = require('../middleware/auth');
 const { enforceVisitExecutionIntegrity } = require('../middleware/visitIntegrity');
-const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile } = require('../middleware/upload');
+const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile, getS3ObjectStream } = require('../middleware/upload');
 const { analyzeShelfImage, generateStoreSummary } = require('../services/aiService');
 const { applyAuditWatermark } = require('../services/imageAnnotator');
 const { sendPhotoToTelegram, sendMessageToTelegram, deleteTelegramMessage } = require('../services/telegramService');
@@ -23,6 +23,17 @@ async function materializeImageToTemp(imageUrl, prefix = 'orig') {
     if (!res.ok) throw new Error(`Não foi possível baixar imagem original (HTTP ${res.status}).`);
     const buf = Buffer.from(await res.arrayBuffer());
     await fs.promises.writeFile(targetPath, buf);
+    return targetPath;
+  }
+
+  if (imageUrl.startsWith('/uploads/s3/')) {
+    const key = imageUrl.slice('/uploads/s3/'.length);
+    const obj = await getS3ObjectStream(key);
+    if (!obj?.body) throw new Error('Imagem original não encontrada no R2/S3.');
+    await new Promise((resolve, reject) => {
+      const ws = fs.createWriteStream(targetPath);
+      obj.body.pipe(ws).on('finish', resolve).on('error', reject);
+    });
     return targetPath;
   }
 

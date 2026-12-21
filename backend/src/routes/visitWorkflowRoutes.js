@@ -10,7 +10,7 @@ function getSharp() {
 }
 const { createDefaultChecklist } = require('../db/seed');
 const { authenticate, logAudit } = require('../middleware/auth');
-const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile } = require('../middleware/upload');
+const { upload, uploadDir, saveFileToGridFS, cleanupUploadedFile, getS3ObjectStream } = require('../middleware/upload');
 const { sendPhotoToTelegram, deleteTelegramMessage } = require('../services/telegramService');
 const { applyAuditWatermark } = require('../services/imageAnnotator');
 const { canOperateVisit, getBrazilDateStr, getBrazilTimeStr, getBrazilDayName } = require('../utils/security');
@@ -421,6 +421,19 @@ async function loadPhotoBufferForPdf(photoUrl) {
       const resp = await fetch(photoUrl, { signal: AbortSignal.timeout(8000) });
       if (!resp.ok) return null;
       return Buffer.from(await resp.arrayBuffer());
+    }
+    if (photoUrl.startsWith('/uploads/s3/')) {
+      const key = photoUrl.slice('/uploads/s3/'.length);
+      const obj = await getS3ObjectStream(key);
+      if (!obj?.body) return null;
+      const chunks = [];
+      await new Promise((resolve, reject) => {
+        obj.body
+          .on('data', (c) => chunks.push(c))
+          .on('end', resolve)
+          .on('error', reject);
+      });
+      return Buffer.concat(chunks);
     }
     if (photoUrl.startsWith('/uploads/')) {
       const safeName = path.basename(photoUrl);

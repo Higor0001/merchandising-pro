@@ -2,6 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const multer = require('multer');
 const sharp = require('sharp');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const { v2: cloudinary } = require('cloudinary');
 const { getGridFSBucket } = require('../db/database');
 
@@ -15,11 +16,91 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-function isCloudinaryConfigured() {
+function getS3Config(env = process.env) {
+  const accountId = (env.R2_ACCOUNT_ID || '').trim();
+  const explicitEndpoint = (env.S3_ENDPOINT || env.R2_ENDPOINT || '').trim();
+  const endpoint = explicitEndpoint || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
+  const bucket = (env.S3_BUCKET || env.R2_BUCKET || '').trim();
+  const accessKeyId = (env.S3_ACCESS_KEY_ID || env.R2_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (env.S3_SECRET_ACCESS_KEY || env.R2_SECRET_ACCESS_KEY || '').trim();
+  const publicUrl = (env.S3_PUBLIC_URL || env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  const region = (env.S3_REGION || env.R2_REGION || (endpoint ? 'auto' : 'us-east-1')).trim();
+  const prefix = (env.S3_PREFIX || env.R2_PREFIX || 'merchandising-pro').trim().replace(/^\/+|\/+$/g, '');
+  const forcePathStyle = String(env.S3_FORCE_PATH_STYLE || '').trim().toLowerCase() === 'true';
+
+  return {
+    endpoint,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    publicUrl,
+    region,
+    prefix,
+    forcePathStyle,
+  };
+}
+
+function isS3Configured(env = process.env) {
+  const cfg = getS3Config(env);
+  return Boolean(cfg.bucket && cfg.accessKeyId && cfg.secretAccessKey);
+}
+
+let cachedS3Client = null;
+let cachedS3Signature = '';
+
+function getS3Client(env = process.env) {
+  const cfg = getS3Config(env);
+  const sig = `${cfg.endpoint}|${cfg.region}|${cfg.accessKeyId}|${cfg.forcePathStyle}`;
+  if (cachedS3Client && cachedS3Signature === sig) {
+    return cachedS3Client;
+  }
+  const clientConfig = {
+    region: cfg.region,
+    credentials: {
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
+    },
+    ...(cfg.endpoint ? { endpoint: cfg.endpoint } : {}),
+    ...(cfg.forcePathStyle ? { forcePathStyle: true } : {}),
+  };
+  cachedS3Client = new S3Client(clientConfig);
+  cachedS3Signature = sig;
+  return cachedS3Client;
+}
+
+function buildS3ObjectKey(filename, { prefix = 'merchandising-pro', date = new Date() } = {}) {
+  const safeName = path.basename(String(filename || 'photo.jpg')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const year = String(date.getUTCFullYear());
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const cleanPrefix = String(prefix || '').replace(/^\/+|\/+$/g, '');
+  return cleanPrefix ? `${cleanPrefix}/${year}/${month}/${safeName}` : `${year}/${month}/${safeName}`;
+}
+
+function buildPublicS3Url(key, cfg) {
+  const cleanKey = String(key || '').replace(/^\/+/, '');
+  if (cfg.publicUrl) {
+    return `${cfg.publicUrl.replace(/\/+$/, '')}/${cleanKey}`;
+  }
+  if (!cfg.endpoint && cfg.bucket && cfg.region) {
+    return `https://${cfg.bucket}.s3.${cfg.region}.amazonaws.com/${cleanKey}`;
+  }
+  return `/uploads/s3/${cleanKey}`;
+}
+
+function isCloudinaryConfigured(env = process.env) {
   return Boolean(
-    process.env.CLOUDINARY_URL ||
-      (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)
+    env.CLOUDINARY_URL ||
+      (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET)
   );
+}
+
+function getActiveStorageProvider(env = process.env) {
+  if (isS3Configured(env)) {
+    const cfg = getS3Config(env);
+    return cfg.endpoint.includes('r2.cloudflarestorage.com') ? 'Cloudflare R2' : 'S3-Compatível';
+  }
+  if (isCloudinaryConfigured(env)) return 'Cloudinary';
+  return 'MongoDB GridFS';
 }
 
 if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
@@ -59,6 +140,64 @@ const upload = multer({
   limits: { fileSize: 20 * 1024 * 1024 },
 });
 
+async function uploadBufferToS3(buffer, filename, contentType) {
+  const cfg = getS3Config();
+  const client = getS3Client();
+  const key = buildS3ObjectKey(filename, { prefix: cfg.prefix });
+
+  await client.send(
+    new PutObjectCommand({
+      Bucket: cfg.bucket,
+      Key: key,
+      Body: buffer,
+      ContentType: contentType,
+      CacheControl: 'public, max-age=31536000, immutable',
+    })
+  );
+
+  return buildPublicS3Url(key, cfg);
+}
+
+async function getS3ObjectStream(key) {
+  if (!isS3Configured()) return null;
+  const cfg = getS3Config();
+  const client = getS3Client();
+  const cleanKey = String(key || '').replace(/^\/+/, '');
+  if (!cleanKey || cleanKey.includes('..')) return null;
+
+  const response = await client.send(
+    new GetObjectCommand({
+      Bucket: cfg.bucket,
+      Key: cleanKey,
+    })
+  );
+  return {
+    body: response.Body,
+    contentType: response.ContentType || 'image/jpeg',
+  };
+}
+
+async function deleteStoredPhoto(photoUrl) {
+  if (!photoUrl || !isS3Configured()) return false;
+  const cfg = getS3Config();
+  let key = '';
+  if (cfg.publicUrl && photoUrl.startsWith(`${cfg.publicUrl}/`)) {
+    key = photoUrl.slice(cfg.publicUrl.length + 1);
+  } else if (photoUrl.startsWith('/uploads/s3/')) {
+    key = photoUrl.slice('/uploads/s3/'.length);
+  }
+  if (!key || key.includes('..')) return false;
+
+  try {
+    const client = getS3Client();
+    await client.send(new DeleteObjectCommand({ Bucket: cfg.bucket, Key: key }));
+    return true;
+  } catch (err) {
+    console.warn('Aviso ao remover imagem do R2/S3:', err.message);
+    return false;
+  }
+}
+
 async function saveFileToGridFS(file) {
   if (!file || !file.path) return '';
 
@@ -77,7 +216,19 @@ async function saveFileToGridFS(file) {
     throw err;
   }
 
-  // 1. Prioridade: Cloudinary (CDN permanente) se configurado.
+  const contentType = `image/${metadata.format}`;
+
+  // 1. Prioridade: Cloudflare R2 / Amazon S3 (armazenamento principal em CDN pública).
+  if (isS3Configured()) {
+    try {
+      const buffer = await fs.promises.readFile(file.path);
+      return await uploadBufferToS3(buffer, file.filename, contentType);
+    } catch (err) {
+      console.error('S3/R2 upload error (tentando fallback):', err.message);
+    }
+  }
+
+  // 2. Fallback secundário: Cloudinary (caso S3/R2 não esteja configurado ou indisponível).
   if (isCloudinaryConfigured()) {
     try {
       const res = await cloudinary.uploader.upload(file.path, {
@@ -91,13 +242,13 @@ async function saveFileToGridFS(file) {
     }
   }
 
-  // 2. Fallback: MongoDB GridFS. Só retorna a URL depois de confirmar a gravação.
+  // 3. Fallback final: MongoDB GridFS. Só retorna a URL depois de confirmar a gravação.
   try {
     const bucket = await getGridFSBucket();
     await new Promise((resolve, reject) => {
       const readStream = fs.createReadStream(file.path);
       const uploadStream = bucket.openUploadStream(file.filename, {
-        contentType: `image/${metadata.format}`,
+        contentType,
       });
       readStream.once('error', reject);
       uploadStream.once('error', reject);
@@ -114,7 +265,7 @@ async function saveFileToGridFS(file) {
 }
 
 /**
- * Remove arquivo temporário do disco após persistência no Cloudinary/GridFS e envio ao Telegram.
+ * Remove arquivo temporário do disco após persistência no R2/S3/Cloudinary/GridFS e envio ao Telegram.
  */
 async function cleanupUploadedFile(file) {
   const filePath = typeof file === 'string' ? file : file?.path;
@@ -131,5 +282,13 @@ module.exports = {
   uploadDir,
   imageFileFilter,
   saveFileToGridFS,
+  saveUploadedPhoto: saveFileToGridFS,
   cleanupUploadedFile,
+  getS3Config,
+  isS3Configured,
+  buildS3ObjectKey,
+  buildPublicS3Url,
+  getActiveStorageProvider,
+  getS3ObjectStream,
+  deleteStoredPhoto,
 };
