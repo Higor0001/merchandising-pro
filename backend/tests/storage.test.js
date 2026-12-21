@@ -8,6 +8,7 @@ const {
   buildPublicS3Url,
   getActiveStorageProvider,
 } = require('../src/middleware/upload');
+const { signGalleryToken, verifyGalleryToken, buildGalleryPath } = require('../src/routes/galleryRoutes');
 
 test('isS3Configured e getS3Config aceitam Cloudflare R2 (S3_* e R2_*) e Amazon S3', () => {
   assert.equal(isS3Configured({}), false);
@@ -92,4 +93,19 @@ test('buildPublicS3Url gera URL pública CDN para R2, AWS S3 e fallback proxy', 
     }),
     '/uploads/s3/merchandising-pro/2026/12/foto.jpg'
   );
+});
+
+test('signGalleryToken e verifyGalleryToken assinam e validam links por loja com segurança', () => {
+  const tokenStore1 = signGalleryToken(1);
+  assert.equal(verifyGalleryToken(1, tokenStore1), true);
+  assert.equal(verifyGalleryToken(2, tokenStore1), false);
+  assert.equal(verifyGalleryToken(1, 'token-invalido'), false);
+
+  const futureExp = Date.now() + 60_000;
+  const tempToken = signGalleryToken(3, futureExp);
+  assert.equal(verifyGalleryToken(3, tempToken, futureExp), true);
+  assert.equal(verifyGalleryToken(3, tempToken, Date.now() - 1000), false);
+
+  const built = buildGalleryPath({ id: 1, name: '27.473.669 | CASAGRANDE - GUANDU' }, { days: 7 });
+  assert.match(built.path, /^\/galeria\/casagrande-guandu\?sid=1&token=.+&days=7$/);
 });

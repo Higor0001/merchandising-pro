@@ -15,6 +15,7 @@ const storesRoutes = require('./routes/storesRoutes');
 const visitWorkflowRoutes = require('./routes/visitWorkflowRoutes');
 const merchandisingRoutes = require('./routes/merchandisingRoutes');
 const commercialRoutes = require('./routes/commercialRoutes');
+const galleryRoutes = require('./routes/galleryRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -138,8 +139,8 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Garantir conexão, seed inicial e migrations incrementais no MongoDB antes das rotas de API
-app.use('/api', async (_req, res, next) => {
+// Garantir conexão, seed inicial e migrations incrementais no MongoDB antes das rotas de API e galeria
+const ensureDbReady = async (_req, res, next) => {
   try {
     await seedIfEmpty();
     await runIncrementalMigrations();
@@ -150,9 +151,14 @@ app.use('/api', async (_req, res, next) => {
       error: IS_PROD ? 'Erro ao conectar ao banco de dados.' : err.message || 'Erro ao conectar no MongoDB.',
     });
   }
-});
+};
+
+app.use('/api', ensureDbReady);
+app.use('/galeria', ensureDbReady, galleryRoutes.publicRouter);
 
 app.use('/api/auth', authRoutes);
+app.use('/api/gallery', galleryRoutes.publicRouter);
+app.use('/api', galleryRoutes.apiRouter);
 app.use('/api', visitWorkflowRoutes);
 app.use('/api', storesRoutes);
 app.use('/api', merchandisingRoutes);

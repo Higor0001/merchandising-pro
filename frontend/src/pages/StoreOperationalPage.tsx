@@ -24,6 +24,7 @@ import {
   Trash2,
   FileText,
   FileSpreadsheet,
+  FolderOpen,
 } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -31,6 +32,7 @@ import { useToast } from '../context/ToastContext';
 import { PhotoInput, prepareHdImageFile } from '../components/PhotoInput';
 import { ProductSelector } from '../components/ProductSelector';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
+import { StorePhotoShareModal } from '../components/StorePhotoShareModal';
 import {
   collectAvailableWeights,
   groupProductsWithoutWeight,
@@ -190,6 +192,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   // UI view override to navigate back to earlier unlocked steps
   const [viewStage, setViewStage] = useState<string | null>(null);
   const [showAbandonModal, setShowAbandonModal] = useState(false);
+  const [showPhotoShareModal, setShowPhotoShareModal] = useState(false);
   const [abandonReason, setAbandonReason] = useState('Loja Fechada');
   const [abandonNotes, setAbandonNotes] = useState('');
   const [downloadingVisitId, setDownloadingVisitId] = useState<number | null>(null);
@@ -767,6 +770,14 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
           </div>
 
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPhotoShareModal(true)}
+              className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 flex items-center gap-1.5 transition"
+              title="Compartilhar link da pasta de fotos desta loja"
+            >
+              <FolderOpen className="w-3.5 h-3.5" /> Link das Fotos
+            </button>
             {activeVisit?.status === 'Em Andamento' && (
               <button
                 onClick={() => setShowAbandonModal(true)}
@@ -2275,6 +2286,10 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
           </form>
         </div>
       )}
+      <StorePhotoShareModal
+        store={showPhotoShareModal ? { id: store.id, name: store.name } : null}
+        onClose={() => setShowPhotoShareModal(false)}
+      />
     </div>
   );
 };

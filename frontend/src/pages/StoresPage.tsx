@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Store, Plus, History, Bot, X, ArrowRight, Search, MapPin, Phone, FileText, FileSpreadsheet } from 'lucide-react';
+import { Store, Plus, History, Bot, X, ArrowRight, Search, MapPin, Phone, FileText, FileSpreadsheet, FolderOpen } from 'lucide-react';
 import { apiFetch, readCachedApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { StorePhotoShareModal } from '../components/StorePhotoShareModal';
 
 export const StoresPage: React.FC<{ onOpenStore?: (storeId: number) => void }> = ({ onOpenStore }) => {
   const { user } = useAuth();
@@ -28,6 +29,7 @@ export const StoresPage: React.FC<{ onOpenStore?: (storeId: number) => void }> =
   const [historyData, setHistoryData] = useState<any>(null);
   const [aiSummary, setAiSummary] = useState<any>(null);
   const [downloadingVisitId, setDownloadingVisitId] = useState<number | null>(null);
+  const [shareStore, setShareStore] = useState<{ id: number; name: string } | null>(null);
 
   const handleDownloadVisit = async (visitId: number, format: 'pdf' | 'excel') => {
     setDownloadingVisitId(visitId);
@@ -238,7 +240,7 @@ export const StoresPage: React.FC<{ onOpenStore?: (storeId: number) => void }> =
               </div>
             </div>
 
-            <div className="flex gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
               {onOpenStore && (
                 <button
                   type="button"
@@ -250,8 +252,16 @@ export const StoresPage: React.FC<{ onOpenStore?: (storeId: number) => void }> =
               )}
               <button
                 type="button"
+                onClick={() => setShareStore({ id: s.id, name: s.name })}
+                className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl border border-emerald-200 flex items-center justify-center gap-1.5 transition"
+                title="Copiar ou enviar link da pasta de fotos desta loja"
+              >
+                <FolderOpen className="w-4 h-4" /> Fotos
+              </button>
+              <button
+                type="button"
                 onClick={() => openHistory(s.id)}
-                className="flex-1 py-2.5 bg-slate-50 hover:bg-indigo-50 text-indigo-700 text-xs font-bold rounded-xl border border-slate-200 flex items-center justify-center gap-1.5 transition"
+                className="px-3 py-2.5 bg-slate-50 hover:bg-indigo-50 text-indigo-700 text-xs font-bold rounded-xl border border-slate-200 flex items-center justify-center gap-1.5 transition"
               >
                 <History className="w-4 h-4" /> Resumo IA
               </button>
@@ -335,6 +345,7 @@ export const StoresPage: React.FC<{ onOpenStore?: (storeId: number) => void }> =
           </div>
         </div>
       )}
+      <StorePhotoShareModal store={shareStore} onClose={() => setShareStore(null)} />
     </div>
   );
 };

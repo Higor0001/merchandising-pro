@@ -25,6 +25,12 @@
       }
     },
     {
+      "source": "/galeria/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
       "source": "/(.*)",
       "destination": {
         "service": "frontend"

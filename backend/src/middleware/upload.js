@@ -2,7 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const multer = require('multer');
 const sharp = require('sharp');
-const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command } = require('@aws-sdk/client-s3');
 const { v2: cloudinary } = require('cloudinary');
 const { getGridFSBucket } = require('../db/database');
 
@@ -324,6 +324,46 @@ async function cleanupUploadedFile(file) {
   }
 }
 
+async function listStorePhotosFromS3(storeName, { maxKeys = 500 } = {}) {
+  if (!isS3Configured() || !storeName) return [];
+  const cfg = getS3Config();
+  const client = getS3Client();
+  const storeSlug = slugifyStoreFolder(storeName);
+  const folderPrefix = [cfg.prefix, storeSlug].filter(Boolean).join('/') + '/';
+
+  const items = [];
+  let continuationToken;
+  try {
+    do {
+      const resp = await client.send(
+        new ListObjectsV2Command({
+          Bucket: cfg.bucket,
+          Prefix: folderPrefix,
+          MaxKeys: Math.min(1000, maxKeys - items.length),
+          ContinuationToken: continuationToken,
+        })
+      );
+      for (const obj of resp.Contents || []) {
+        const key = String(obj.Key || '');
+        const ext = path.extname(key).toLowerCase();
+        if (!ALLOWED_IMAGE_EXTS.has(ext)) continue;
+        items.push({
+          key,
+          filename: path.basename(key),
+          url: buildPublicS3Url(key, cfg),
+          size: Number(obj.Size || 0),
+          lastModified: obj.LastModified ? new Date(obj.LastModified).toISOString() : '',
+        });
+      }
+      continuationToken = resp.IsTruncated && items.length < maxKeys ? resp.NextContinuationToken : undefined;
+    } while (continuationToken);
+  } catch (err) {
+    console.warn(`Aviso ao listar fotos R2/S3 de "${storeName}":`, err.message);
+  }
+
+  return items.sort((a, b) => String(b.lastModified).localeCompare(String(a.lastModified)));
+}
+
 module.exports = {
   upload,
   uploadDir,
@@ -337,6 +377,7 @@ module.exports = {
   buildS3ObjectKey,
   buildPublicS3Url,
   ensureStorePhotoFolder,
+  listStorePhotosFromS3,
   getActiveStorageProvider,
   getS3ObjectStream,
   deleteStoredPhoto,
