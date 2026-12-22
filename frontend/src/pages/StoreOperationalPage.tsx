@@ -97,7 +97,6 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   // Step 2: Selfie + Initial & Complementary Photo states (envio automático imediato)
   const [initialArea, setInitialArea] = useState('Corredor Principal');
   const [compArea, setCompArea] = useState('Ilha Promocional');
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
   const [uploadNotifications, setUploadNotifications] = useState<Array<{ id: string; label: string; status: 'pending' | 'sending' | 'done' | 'failed'; error?: string }>>([]);
 
@@ -396,7 +395,6 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     file: File | null
   ) => {
     if (!file || !workflow?.visit) return;
-    setUploadingPhoto(true);
     setUploadProgressText(`Substituindo foto (${ev.area || stage}) e removendo a anterior do Telegram...`);
     try {
       const prepared = await prepareHdImageFile(file);
@@ -422,7 +420,6 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     } catch (err: any) {
       notify('err', err.message || 'Erro ao substituir foto.');
     } finally {
-      setUploadingPhoto(false);
       setUploadProgressText('');
     }
   };
