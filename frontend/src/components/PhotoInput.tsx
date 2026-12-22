@@ -25,11 +25,6 @@ export async function prepareHdImageFile(
   maxSize = 4096,
   quality = 0.96
 ): Promise<{ compressed: File; previewUrl: string; isPanoramic: boolean }> {
-  const MAX_ORIGINAL_BYTES = 8.5 * 1024 * 1024;
-  const supportedNativeMime = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(
-    String(file.type || '').toLowerCase()
-  );
-
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -45,7 +40,7 @@ export async function prepareHdImageFile(
         // Fotos são enviadas dentro de JSON/base64 em alguns fluxos; manter o arquivo
         // comprimido abaixo de 1,2 MB reduz o risco de HTTP 413 por limite do payload.
         const MAX_UPLOAD_BYTES = 1.2 * 1024 * 1024;
-        const initialMax = isPanoramic ? 4000 : 3000;
+        const initialMax = isPanoramic ? Math.max(maxSize, 4000) : Math.min(maxSize, 3000);
         let width = originalWidth;
         let height = originalHeight;
         if (width > initialMax || height > initialMax) {
