@@ -97,8 +97,8 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
   // Step 2: Selfie + Initial & Complementary Photo states (envio automático imediato)
   const [initialArea, setInitialArea] = useState('Corredor Principal');
   const [compArea, setCompArea] = useState('Ilha Promocional');
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
+  const [uploadNotifications, setUploadNotifications] = useState<Array<{ id: string; label: string; status: 'pending' | 'sending' | 'done' | 'failed'; error?: string }>>([]);
 
   // Step 3: Diagnostic 11 questions
   const [diag, setDiag] = useState({
@@ -333,56 +333,44 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     }
   };
 
-  // Etapa 2 / 5: Upload automático imediato de 1 ou várias evidências (salva com marca d'água HD e envia ao Telegram na hora)
+  // Envio não bloqueante com fila na tela e até 3 uploads concorrentes.
   const handleAutoUploadEvidences = async (
     stage: 'SELFIE_ENTRADA' | 'INICIAL' | 'COMPLEMENTAR' | 'FINAL',
     files: File[],
     area: string
   ) => {
     if (!files.length || !workflow?.visit) return;
-    setUploadingPhoto(true);
-    let sentCount = 0;
-    let queuedCount = 0;
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setUploadProgressText(
-          files.length > 1
-            ? `Enviando foto ${i + 1} de ${files.length} (${area}) em HD ao Telegram...`
-            : `Enviando foto (${area}) com marca d'água HD ao Telegram...`
-        );
-        const fd = new FormData();
-        fd.append('photo', file);
-        fd.append('stage', stage);
-        fd.append('area', area);
-        fd.append(
-          'caption',
-          stage === 'SELFIE_ENTRADA' ? 'Selfie em frente ao estabelecimento' : `Evidência ${stage} - ${area}`
-        );
-        const res = await apiFetch<any>(`/visits/${workflow.visit.id}/evidences`, { method: 'POST', body: fd });
-        if (res?.offlineQueued) queuedCount++;
-        else sentCount++;
+    const visitId = workflow.visit.id;
+    const entries = files.map((file, index) => ({ file, id: `${Date.now()}-${Math.random().toString(36).slice(2)}-${index}`, label: `${stage === 'SELFIE_ENTRADA' ? 'Selfie' : stage} · ${area} · ${file.name || 'foto'}` }));
+    setUploadNotifications((prev) => [...entries.map(({ id, label }) => ({ id, label, status: 'pending' as const })), ...prev].slice(0, 30));
+    let cursor = 0, sentCount = 0, queuedCount = 0, failedCount = 0;
+    const worker = async () => {
+      while (cursor < entries.length) {
+        const entry = entries[cursor++];
+        setUploadNotifications((prev) => prev.map((n) => n.id === entry.id ? { ...n, status: 'sending' } : n));
+        let completed = false, lastError = '';
+        for (let attempt = 0; attempt < 3 && !completed; attempt++) {
+          try {
+            const fd = new FormData();
+            fd.append('photo', entry.file); fd.append('stage', stage); fd.append('area', area);
+            fd.append('caption', stage === 'SELFIE_ENTRADA' ? 'Selfie em frente ao estabelecimento' : `Evidência ${stage} - ${area}`);
+            const res = await apiFetch<any>(`/visits/${visitId}/evidences`, { method: 'POST', body: fd });
+            if (res?.offlineQueued) queuedCount++; else sentCount++;
+            completed = true;
+            setUploadNotifications((prev) => prev.map((n) => n.id === entry.id ? { ...n, status: res?.offlineQueued ? 'pending' : 'done' } : n));
+          } catch (err: any) {
+            lastError = err?.message || 'Erro ao enviar foto.';
+            if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 500 * (2 ** attempt)));
+          }
+        }
+        if (!completed) { failedCount++; setUploadNotifications((prev) => prev.map((n) => n.id === entry.id ? { ...n, status: 'failed', error: lastError } : n)); }
       }
-
-      if (sentCount > 0) {
-        await refreshWorkflow(workflow.visit.id);
-      }
-      if (queuedCount > 0 && sentCount === 0) {
-        notify('ok', `${queuedCount} foto(s) salva(s) na fila offline (IndexedDB) e serão enviadas ao reconectar.`);
-      } else {
-        notify(
-          'ok',
-          stage === 'SELFIE_ENTRADA'
-            ? 'Selfie registrada com marca d\'água e enviada em HD ao Telegram!'
-            : `${sentCount} foto(s) de "${area}" salva(s) com marca d'água e enviada(s) automaticamente em HD ao Telegram!`
-        );
-      }
-    } catch (err: any) {
-      notify('err', err.message || 'Erro ao enviar foto.');
-    } finally {
-      setUploadingPhoto(false);
-      setUploadProgressText('');
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, entries.length) }, () => worker()));
+    if (sentCount > 0) { try { await refreshWorkflow(visitId); } catch { /* sync UI may be retried */ } }
+    if (failedCount > 0) notify('err', `${failedCount} foto(s) falharam. Veja as notificações.`);
+    else if (queuedCount > 0 && sentCount === 0) notify('ok', `${queuedCount} foto(s) pendentes na fila offline e sincronizadas ao reconectar.`);
+    else notify('ok', stage === 'SELFIE_ENTRADA' ? 'Selfie enviada com sucesso!' : `${sentCount} foto(s) de "${area}" enviadas!`);
   };
 
   const handleRetakeEvidence = async (evId: number) => {
@@ -407,7 +395,6 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     file: File | null
   ) => {
     if (!file || !workflow?.visit) return;
-    setUploadingPhoto(true);
     setUploadProgressText(`Substituindo foto (${ev.area || stage}) e removendo a anterior do Telegram...`);
     try {
       const prepared = await prepareHdImageFile(file);
@@ -433,7 +420,6 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
     } catch (err: any) {
       notify('err', err.message || 'Erro ao substituir foto.');
     } finally {
-      setUploadingPhoto(false);
       setUploadProgressText('');
     }
   };
@@ -740,6 +726,22 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
 
   return (
     <div className="space-y-5">
+      {uploadNotifications.some((n) => n.status === 'pending' || n.status === 'sending' || n.status === 'failed') && (
+        <aside className="fixed top-3 left-3 z-[100] w-[min(92vw,360px)] max-h-[45vh] overflow-y-auto rounded-xl border border-slate-200 bg-white/95 p-3 shadow-xl backdrop-blur" aria-live="polite">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="text-xs font-extrabold text-slate-800">Envio de fotos · {uploadNotifications.filter((n) => n.status === 'pending' || n.status === 'sending').length} pendente(s)</div>
+            <button type="button" onClick={() => setUploadNotifications((prev) => prev.filter((n) => n.status === 'pending' || n.status === 'sending'))} className="text-[11px] font-bold text-slate-500 hover:text-slate-800">Limpar concluídas</button>
+          </div>
+          <div className="space-y-2">
+            {uploadNotifications.filter((n) => n.status !== 'done').slice(0, 12).map((n) => (
+              <div key={n.id} className="rounded-lg bg-slate-50 p-2">
+                <div className="truncate text-[11px] font-semibold text-slate-700">{n.label}</div>
+                <div className={`mt-1 text-[10px] font-bold ${n.status === 'failed' ? 'text-rose-600' : n.status === 'sending' ? 'text-blue-600' : 'text-amber-600'}`}>{n.status === 'pending' ? 'Pendente' : n.status === 'sending' ? 'Enviando…' : `Falhou: ${n.error || 'erro desconhecido'}`}</div>
+              </div>
+            ))}
+          </div>
+        </aside>
+      )}
       {/* Cabeçalho Fixo de Identificação da Loja */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -947,7 +949,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                   facingMode="user"
                   cameraOnly
                   autoClear
-                  busy={uploadingPhoto}
+                  busy={false}
                   busyText={uploadProgressText || 'Enviando selfie em HD...'}
                   large
                 />
@@ -1029,7 +1031,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     onFilesSelect={(files) => void handleAutoUploadEvidences('INICIAL', files, initialArea)}
                     cameraOnly
                     autoClear
-                    busy={uploadingPhoto}
+                    busy={false}
                     busyText={uploadProgressText || 'Enviando foto em HD...'}
                     large
                   />
@@ -1038,7 +1040,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     onFilesSelect={(files) => void handleAutoUploadEvidences('INICIAL', files, initialArea)}
                     multiple
                     autoClear
-                    busy={uploadingPhoto}
+                    busy={false}
                     busyText={uploadProgressText || 'Enviando fotos em HD...'}
                     large
                   />
@@ -1117,7 +1119,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     onFilesSelect={(files) => void handleAutoUploadEvidences('COMPLEMENTAR', files, compArea)}
                     cameraOnly
                     autoClear
-                    busy={uploadingPhoto}
+                    busy={false}
                     busyText={uploadProgressText || 'Enviando...'}
                   />
                   <PhotoInput
@@ -1125,7 +1127,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     onFilesSelect={(files) => void handleAutoUploadEvidences('COMPLEMENTAR', files, compArea)}
                     multiple
                     autoClear
-                    busy={uploadingPhoto}
+                    busy={false}
                     busyText={uploadProgressText || 'Enviando...'}
                   />
                 </div>
@@ -1914,7 +1916,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     onFilesSelect={(files) => void handleAutoUploadEvidences('FINAL', files, finalArea)}
                     cameraOnly
                     autoClear
-                    busy={uploadingPhoto}
+                    busy={false}
                     busyText={uploadProgressText || 'Enviando foto final em HD...'}
                     large
                   />
@@ -1923,7 +1925,7 @@ export const StoreOperationalPage: React.FC<StoreOperationalPageProps> = ({ stor
                     onFilesSelect={(files) => void handleAutoUploadEvidences('FINAL', files, finalArea)}
                     multiple
                     autoClear
-                    busy={uploadingPhoto}
+                    busy={false}
                     busyText={uploadProgressText || 'Enviando fotos finais em HD...'}
                     large
                   />
