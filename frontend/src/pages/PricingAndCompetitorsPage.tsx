@@ -51,12 +51,19 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
         return { ok: false, label: 'EAN não encontrado no catálogo' };
       }
       const scannedEan = normalizeProductGtin(ean);
-      setScannedPriceProducts((current) =>
-        current.some((p) => p.scannedEan === scannedEan)
-          ? current
-          : [...current, { ...result.product!, scannedEan }]
-      );
-      toast('ok', `Bipado: ${result.product.name}`);
+      if (scannedPriceProducts.some((p) => p.scannedEan === scannedEan)) {
+        toast('err', 'Esse produto já foi bipado nesta lista.');
+        return { ok: false, label: 'Produto já adicionado' };
+      }
+      const rawPrice = window.prompt(`Informe o preço de ${result.product.name} (R$):`, '');
+      if (rawPrice === null) return { ok: false, label: 'Preço cancelado' };
+      const parsedPrice = Number(rawPrice.trim().replace(',', '.'));
+      if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+        toast('err', 'Informe um preço válido maior que zero.');
+        return { ok: false, label: 'Preço inválido' };
+      }
+      setScannedPriceProducts((current) => [...current, { ...result.product!, scannedEan, labelPrice: parsedPrice }]);
+      toast('ok', `Bipado: ${result.product.name} • R$ ${parsedPrice.toFixed(2).replace('.', ',')}`);
       return { ok: true, label: result.product.name };
     } catch (err: any) {
       toast('err', err.message || 'Não foi possível localizar o produto.');
@@ -71,75 +78,38 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
     }
     const escapeHtml = (value: unknown) =>
       String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
-    const barcodeSvg = (raw: string) => {
-      const code = normalizeProductGtin(raw);
-      const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
-      const G = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
-      const R = ['1110010', '1100110', '1101100', '1000010', '1011100', '1001110', '1010000', '1000100', '1001000', '1110100'];
-      const P = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
-      let bits = '';
-      if (code.length === 12 || code.length === 13) {
-        const d = code.length === 12 ? '0' + code : code;
-        const first = Number(d[0]);
-        bits = '101';
-        for (let i = 1; i <= 6; i++) bits += P[first][i - 1] === 'L' ? L[Number(d[i])] : G[Number(d[i])];
-        bits += '01010';
-        for (let i = 7; i <= 12; i++) bits += R[Number(d[i])];
-        bits += '101';
-      } else if (code.length === 8) {
-        bits = '101';
-        for (let i = 0; i < 4; i++) bits += L[Number(code[i])];
-        bits += '01010';
-        for (let i = 4; i < 8; i++) bits += R[Number(code[i])];
-        bits += '101';
-      } else if (code.length === 14) {
-        const W = ['NNWWN', 'WNNNW', 'NWNNW', 'WWNNN', 'NNWNW', 'WNWNN', 'NWWNN', 'NNNWW', 'WNNWN', 'NWNWN'];
-        bits = '1010';
-        for (let i = 0; i < 14; i += 2) {
-          const b = W[Number(code[i])];
-          const s = W[Number(code[i + 1])];
-          for (let j = 0; j < 5; j++) bits += (b[j] === 'W' ? '11' : '1') + (s[j] === 'W' ? '00' : '0');
-        }
-        bits += '1101';
-      } else {
-        return '<div class="invalid">EAN/GTIN não suportado: ' + escapeHtml(code) + '</div>';
-      }
-      let rects = '';
-      for (let i = 0; i < bits.length; i++) {
-        if (bits[i] === '1') rects += '<rect x="' + i + '" y="0" width="1" height="42" fill="#000"/>';
-      }
-      return '<svg class="barcode" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + bits.length + ' 44" preserveAspectRatio="none">' + rects + '</svg>';
-    };
-    const labels = scannedPriceProducts
-      .map((p) => {
-        const code = normalizeProductGtin(p.scannedEan);
-        return (
-          '<article class="label"><div class="name">' +
-          escapeHtml(p.name) +
-          '</div><div class="barcode-wrap">' +
-          barcodeSvg(code) +
-          '</div><div class="ean">' +
-          escapeHtml(code) +
-          '</div></article>'
-        );
-      })
-      .join('');
+    const labels = scannedPriceProducts.map((p) => {
+      const code = normalizeProductGtin(p.scannedEan);
+      const price = Number(p.labelPrice || 0).toFixed(2).replace('.', ',');
+      return `<article class="label">
+        <div class="side-code">1298491</div>
+        <div class="barcode-number">${escapeHtml(code)}</div>
+        <div class="product-name">${escapeHtml(p.name)}</div>
+        <div class="price-row"><span class="currency">R$</span><span class="price">${escapeHtml(price)}</span></div>
+        <div class="unit-row"><span>R$/PCE</span><span>${escapeHtml(price)}</span></div>
+      </article>`;
+    }).join('');
     const win = window.open('', '_blank');
     if (!win) {
-      toast('err', 'Permita pop-ups para gerar o PDF.');
+      toast('err', 'Permita pop-ups para gerar a folha de etiquetas.');
       return;
     }
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Códigos de Barras dos Produtos</title><style>
-      @page{size:A4;margin:8mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0}
-      .sheet{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
-      .label{height:55mm;border:1px solid #555;padding:4mm;display:flex;flex-direction:column;justify-content:space-between;break-inside:avoid;overflow:hidden}
-      .name{font-size:11pt;font-weight:700;line-height:1.15;max-height:18mm;overflow:hidden}
-      .barcode-wrap{width:100%;padding:2mm 1mm;background:#fff;display:flex;align-items:center;justify-content:center}
-      .barcode{width:100%;height:22mm;display:block}
-      .invalid{font-size:8pt;color:#b91c1c}
-      .ean{font-size:9pt;font-family:monospace;text-align:center;letter-spacing:0.8px;overflow-wrap:anywhere}
-      @media screen{body{padding:8mm}}
-      </style></head><body><div class="sheet">${labels}</div><script>window.onload=()=>window.print()<\/script></body></html>`);
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas de Precificação</title><style>
+      @page{size:A4 portrait;margin:7mm}
+      *{box-sizing:border-box}
+      html,body{margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;color:#000}
+      .sheet{display:grid;grid-template-columns:repeat(3,65mm);grid-auto-rows:30mm;column-gap:2mm;row-gap:2mm;justify-content:center}
+      .label{position:relative;width:65mm;height:30mm;background:#ffea00;border:0.25mm solid #d6c600;overflow:hidden;break-inside:avoid}
+      .side-code{position:absolute;left:1.1mm;top:3mm;height:23mm;writing-mode:vertical-rl;transform:rotate(180deg);font-weight:900;font-size:4.1mm;letter-spacing:.1mm}
+      .barcode-number{position:absolute;left:9mm;right:1.5mm;top:1.1mm;text-align:center;font-weight:900;font-size:4.1mm;line-height:1}
+      .product-name{position:absolute;left:9mm;right:1.5mm;top:5.1mm;height:4.6mm;overflow:hidden;text-align:center;text-transform:uppercase;font-weight:900;font-stretch:condensed;font-size:3.5mm;line-height:1.05;white-space:nowrap}
+      .price-row{position:absolute;left:9mm;right:1.5mm;top:9.2mm;height:16.2mm;display:flex;align-items:center;justify-content:space-around}
+      .currency{font-size:15mm;font-weight:900;line-height:.9;letter-spacing:-.8mm}
+      .price{font-size:18mm;font-weight:900;line-height:.9;letter-spacing:-.8mm}
+      .unit-row{position:absolute;left:9mm;right:1.5mm;bottom:1mm;display:flex;justify-content:space-evenly;font-size:3.5mm;font-weight:900;line-height:1}
+      @media screen{body{padding:7mm;background:#f1f5f9}.sheet{margin:auto}}
+      @media print{body{padding:0;background:#fff}}
+      </style></head><body><div class="sheet">${labels}</div><script>window.onload=()=>window.print()<\\/script></body></html>`);
     win.document.close();
   };
 
@@ -174,14 +144,14 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
           <section className="bg-white p-4 rounded-2xl border border-blue-200 space-y-3">
             <div>
               <h2 className="font-bold text-slate-900">Impressão de etiquetas de preço</h2>
-              <p className="text-sm text-slate-500">Bipe os produtos e gere um PDF com os códigos de barras para levar ao sistema da loja e imprimir as etiquetas por lá. Não inclui valores de preço.</p>
+              <p className="text-sm text-slate-500">Bipe cada produto, informe o preço solicitado e gere uma folha A4 com etiquetas amarelas de 6,5 × 3 cm em escala real, prontas para recortar.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setPriceScannerOpen(true)} disabled={products.length === 0} className="px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
                 <Barcode className="w-4 h-4" /> Bipar produtos
               </button>
               <button type="button" onClick={printScannedPriceProducts} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 bg-slate-900 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
-                <FileText className="w-4 h-4" /> Gerar PDF ({scannedPriceProducts.length})
+                <FileText className="w-4 h-4" /> Gerar folha de etiquetas ({scannedPriceProducts.length})
               </button>
               <button type="button" onClick={() => setScannedPriceProducts([])} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 border border-slate-300 disabled:opacity-50 text-slate-700 text-sm font-bold rounded-xl">
                 Limpar lista
@@ -194,7 +164,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
                     <div className="min-w-0">
                       <div className="font-semibold text-sm text-slate-800">{p.name}</div>
                       <div className="text-xs text-slate-500">
-                        Código bipado: {p.scannedEan} • {p.weight || p.unit || 'Unidade'}
+                        Código: {p.scannedEan} • {p.weight || p.unit || 'Unidade'} • Preço: R$ {Number(p.labelPrice).toFixed(2).replace('.', ',')}
                       </div>
                     </div>
                     <button
