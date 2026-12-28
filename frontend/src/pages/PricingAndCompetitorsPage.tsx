@@ -95,7 +95,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
       return;
     }
     win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas de Precificação</title><style>
-      @page{size:A4 portrait;margin:7mm}
+      @page{size:A4 portrait;margin:5mm}
       *{box-sizing:border-box}
       html,body{margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;color:#000}
       .sheet{display:grid;grid-template-columns:repeat(3,65mm);grid-auto-rows:30mm;column-gap:2mm;row-gap:2mm;justify-content:center}
