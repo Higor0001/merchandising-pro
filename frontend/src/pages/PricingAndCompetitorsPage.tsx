@@ -19,7 +19,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [photo, setPhoto] = useState<File | null>(null);
   const [priceScannerOpen, setPriceScannerOpen] = useState(false);
-  const [scannedPriceProducts, setScannedPriceProducts] = useState<Array<CachedProduct & { scannedEan: string }>>([]);
+  const [scannedPriceProducts, setScannedPriceProducts] = useState<Array<CachedProduct & { scannedEan: string; labelPrice: number }>>([]);
   const [form, setForm] = useState({
     store_id: '',
     product_id: '',
