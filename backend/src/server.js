@@ -184,7 +184,7 @@ app.use((err, _req, res, _next) => {
   if (err instanceof multer.MulterError) {
     const msg =
       err.code === 'LIMIT_FILE_SIZE'
-        ? 'Arquivo muito grande. Tamanho máximo permitido: 10 MB.'
+        ? 'Arquivo muito grande. Tamanho máximo permitido: 20 MB.'
         : `Erro no upload do arquivo: ${err.message}`;
     return res.status(400).json({ error: msg });
   }
