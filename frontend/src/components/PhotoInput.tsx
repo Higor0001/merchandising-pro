@@ -16,16 +16,18 @@ interface PhotoInputProps {
 }
 
 /**
- * Preserva 100% de qualidade HD em toda e qualquer foto enviada pelo site:
- * - Mantém o arquivo original intacto (zero recompressão) quando já é JPG/PNG/WebP até 8,5 MB e dentro de 4096px (6000px panorâmica).
- * - Quando ultrapassa o limite, redimensiona em alta definição (4096px / 6000px panorâmica) com suavização high e JPEG 96%.
+ * Prepara imagens grandes para upload sem distorcer panorâmicas:
+ * - Mantém dimensões proporcionais (até 4096px; panorâmicas até 6000px).
+ * - Limita o arquivo preparado a aproximadamente 1,2 MB para evitar HTTP 413
+ *   em ambientes serverless/proxy, ajustando qualidade e escala gradualmente.
+ * - Arquivos menores que o alvo e dentro das dimensões são mantidos intactos.
  */
 export async function prepareHdImageFile(
   file: File,
   maxSize = 4096,
-  quality = 0.96
+  quality = 0.92
 ): Promise<{ compressed: File; previewUrl: string; isPanoramic: boolean }> {
-  const MAX_ORIGINAL_BYTES = 8.5 * 1024 * 1024;
+  const TARGET_BYTES = 1.2 * 1024 * 1024;
   const supportedNativeMime = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(
     String(file.type || '').toLowerCase()
   );
@@ -35,14 +37,13 @@ export async function prepareHdImageFile(
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         let { width, height } = img;
         const aspect = width > 0 && height > 0 ? Math.max(width / height, height / width) : 1;
         const isPanoramic = aspect >= 2.0;
         const effectiveMax = isPanoramic ? Math.max(maxSize, 6000) : maxSize;
 
-        // Se a foto original já é HD compatível e cabe com folga no upload, envia o arquivo original SEM recompressão!
-        if (supportedNativeMime && file.size <= MAX_ORIGINAL_BYTES && width <= effectiveMax && height <= effectiveMax) {
+        if (supportedNativeMime && file.size <= TARGET_BYTES && width <= effectiveMax && height <= effectiveMax) {
           resolve({ compressed: file, previewUrl: dataUrl, isPanoramic });
           return;
         }
@@ -56,9 +57,8 @@ export async function prepareHdImageFile(
             height = effectiveMax;
           }
         }
+
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           resolve({ compressed: file, previewUrl: dataUrl, isPanoramic });
@@ -66,23 +66,39 @@ export async function prepareHdImageFile(
         }
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, width, height);
-        const compressedUrl = canvas.toDataURL('image/jpeg', quality);
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              resolve({ compressed: file, previewUrl: dataUrl, isPanoramic });
-              return;
-            }
-            const baseName = (file.name || 'foto').replace(/\.[^.]+$/, '');
-            const compressedFile = new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
-            resolve({ compressed: compressedFile, previewUrl: compressedUrl, isPanoramic });
-          },
-          'image/jpeg',
-          quality
-        );
+
+        const encode = (q: number): Promise<Blob | null> =>
+          new Promise((done) => canvas.toBlob(done, 'image/jpeg', q));
+
+        let blob: Blob | null = null;
+        let currentQuality = quality;
+        for (let attempt = 0; attempt < 7; attempt++) {
+          canvas.width = width;
+          canvas.height = height;
+          ctx.drawImage(img, 0, 0, width, height);
+          blob = await encode(currentQuality);
+          if (blob && blob.size <= TARGET_BYTES) break;
+          if (currentQuality > 0.68) {
+            currentQuality = Math.max(0.68, currentQuality - 0.08);
+          } else {
+            width = Math.max(900, Math.round(width * 0.88));
+            height = Math.max(600, Math.round(height * 0.88));
+          }
+        }
+
+        if (!blob) {
+          resolve({ compressed: file, previewUrl: dataUrl, isPanoramic });
+          return;
+        }
+        const baseName = (file.name || 'foto').replace(/\.[^.]+$/, '');
+        const compressedFile = new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+        resolve({
+          compressed: compressedFile,
+          previewUrl: URL.createObjectURL(blob),
+          isPanoramic,
+        });
       };
-      img.onerror = () => resolve({ compressed: file, previewUrl: dataUrl, isPanoramic: false });
+      img.onerror = () => resolve({ compressed: file, previewUrl: '', isPanoramic: false });
       img.src = dataUrl;
     };
     reader.onerror = () => resolve({ compressed: file, previewUrl: '', isPanoramic: false });
