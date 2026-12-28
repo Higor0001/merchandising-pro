@@ -19,6 +19,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
   const [products, setProducts] = useState<CachedProduct[]>([]);
   const [photo, setPhoto] = useState<File | null>(null);
   const [priceScannerOpen, setPriceScannerOpen] = useState(false);
+  const [confirmLabels, setConfirmLabels] = useState(false);
   const [scannedPriceProducts, setScannedPriceProducts] = useState<Array<CachedProduct & { scannedEan: string; labelPrice: number }>>([]);
   const [form, setForm] = useState({
     store_id: '',
@@ -72,6 +73,10 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
   };
 
   const printScannedPriceProducts = () => {
+    if (!confirmLabels) {
+      toast('err', 'Marque a confirmação para gerar as etiquetas.');
+      return;
+    }
     if (!scannedPriceProducts.length) {
       toast('err', 'Bipe pelo menos um produto antes de gerar as etiquetas.');
       return;
@@ -150,13 +155,17 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
               <button type="button" onClick={() => setPriceScannerOpen(true)} disabled={products.length === 0} className="px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
                 <Barcode className="w-4 h-4" /> Bipar produtos
               </button>
-              <button type="button" onClick={printScannedPriceProducts} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 bg-slate-900 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
+              <button type="button" onClick={printScannedPriceProducts} disabled={scannedPriceProducts.length === 0 || !confirmLabels} className="px-4 py-3 bg-slate-900 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
                 <FileText className="w-4 h-4" /> Gerar folha de etiquetas ({scannedPriceProducts.length})
               </button>
-              <button type="button" onClick={() => setScannedPriceProducts([])} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 border border-slate-300 disabled:opacity-50 text-slate-700 text-sm font-bold rounded-xl">
+              <button type="button" onClick={() => { setScannedPriceProducts([]); setConfirmLabels(false); }} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 border border-slate-300 disabled:opacity-50 text-slate-700 text-sm font-bold rounded-xl">
                 Limpar lista
               </button>
             </div>
+            <label className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm font-semibold text-slate-800 cursor-pointer">
+              <input type="checkbox" checked={confirmLabels} onChange={(e) => setConfirmLabels(e.target.checked)} className="w-4 h-4 accent-blue-600" />
+              Confirmo que quero gerar/imprimir as etiquetas dos produtos bipados.
+            </label>
             {scannedPriceProducts.length > 0 && (
               <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
                 {scannedPriceProducts.map((p) => (
