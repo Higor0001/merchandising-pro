@@ -186,7 +186,7 @@ app.use((err, _req, res, _next) => {
       err.code === 'LIMIT_FILE_SIZE'
         ? 'Arquivo muito grande. Tamanho máximo permitido: 20 MB.'
         : `Erro no upload do arquivo: ${err.message}`;
-    return res.status(400).json({ error: msg });
+    return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: msg });
   }
   const status = err.statusCode || err.status || 500;
   if (status >= 400 && status < 500) {
