@@ -73,10 +73,6 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
   };
 
   const printScannedPriceProducts = () => {
-    if (!confirmLabels) {
-      toast('err', 'Marque a confirmação para gerar as etiquetas.');
-      return;
-    }
     if (!scannedPriceProducts.length) {
       toast('err', 'Bipe pelo menos um produto antes de gerar as etiquetas.');
       return;
@@ -86,6 +82,11 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
     const labels = scannedPriceProducts.map((p) => {
       const code = normalizeProductGtin(p.scannedEan);
       const price = Number(p.labelPrice || 0).toFixed(2).replace('.', ',');
+      if (!confirmLabels) return `<article class="barcode-label">
+        <div class="barcode-title">${escapeHtml(p.name)}</div>
+        <svg class="barcode" data-code="${escapeHtml(code)}"></svg>
+        <div class="barcode-number">${escapeHtml(code)}</div>
+      </article>`;
       return `<article class="label">
         <div class="side-code">1298491</div>
         <div class="barcode-number">${escapeHtml(code)}</div>
@@ -104,7 +105,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
       *{box-sizing:border-box}
       html,body{margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;color:#000}
       .sheet{display:grid;grid-template-columns:repeat(3,65mm);grid-auto-rows:30mm;column-gap:2mm;row-gap:2mm;justify-content:center}
-      .label{position:relative;width:65mm;height:30mm;background:#ffea00;border:0.25mm solid #d6c600;overflow:hidden;break-inside:avoid}
+      .label{position:relative;width:65mm;height:30mm;background:#ffea00;border:0.25mm solid #d6c600;overflow:hidden;break-inside:avoid}\n      .barcode-label{width:65mm;height:30mm;border:0.25mm solid #999;padding:2mm;display:flex;flex-direction:column;align-items:center;justify-content:space-around;overflow:hidden;break-inside:avoid}\n      .barcode-title{font-size:3.2mm;font-weight:700;text-transform:uppercase;text-align:center;white-space:nowrap;max-width:100%;overflow:hidden}\n      .barcode{width:58mm;height:17mm}\n      .barcode-number{font-size:3.5mm;font-weight:700;letter-spacing:.3mm}
       .side-code{position:absolute;left:1.1mm;top:3mm;height:23mm;writing-mode:vertical-rl;transform:rotate(180deg);font-weight:900;font-size:4.1mm;letter-spacing:.1mm}
       .barcode-number{position:absolute;left:9mm;right:1.5mm;top:1.1mm;text-align:center;font-weight:900;font-size:4.1mm;line-height:1}
       .product-name{position:absolute;left:9mm;right:1.5mm;top:5.1mm;height:4.6mm;overflow:hidden;text-align:center;text-transform:uppercase;font-weight:900;font-stretch:condensed;font-size:3.5mm;line-height:1.05;white-space:nowrap}
@@ -114,7 +115,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
       .unit-row{position:absolute;left:9mm;right:1.5mm;bottom:1mm;display:flex;justify-content:space-evenly;font-size:3.5mm;font-weight:900;line-height:1}
       @media screen{body{padding:7mm;background:#f1f5f9}.sheet{margin:auto}}
       @media print{body{padding:0;background:#fff}}
-      </style></head><body><div class="sheet">${labels}</div><script>window.onload=()=>window.print()<\\/script></body></html>`);
+      </style></head><body><div class="sheet">${labels}</div><script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script><script>window.onload=()=>{document.querySelectorAll('.barcode').forEach(el=>{try{JsBarcode(el,el.dataset.code,{format:'EAN13',displayValue:false,margin:0,height:55})}catch(e){el.outerHTML='<div>'+el.dataset.code+'</div>'}});window.print()}<\\/script></body></html>`);
     win.document.close();
   };
 
@@ -155,7 +156,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
               <button type="button" onClick={() => setPriceScannerOpen(true)} disabled={products.length === 0} className="px-4 py-3 bg-blue-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
                 <Barcode className="w-4 h-4" /> Bipar produtos
               </button>
-              <button type="button" onClick={printScannedPriceProducts} disabled={scannedPriceProducts.length === 0 || !confirmLabels} className="px-4 py-3 bg-slate-900 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
+              <button type="button" onClick={printScannedPriceProducts} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 bg-slate-900 disabled:opacity-50 text-white text-sm font-bold rounded-xl flex items-center gap-2">
                 <FileText className="w-4 h-4" /> Gerar folha de etiquetas ({scannedPriceProducts.length})
               </button>
               <button type="button" onClick={() => { setScannedPriceProducts([]); setConfirmLabels(false); }} disabled={scannedPriceProducts.length === 0} className="px-4 py-3 border border-slate-300 disabled:opacity-50 text-slate-700 text-sm font-bold rounded-xl">
@@ -164,7 +165,7 @@ export const PricingAndCompetitorsPage: React.FC<{ mode: 'precificacao' | 'conco
             </div>
             <label className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm font-semibold text-slate-800 cursor-pointer">
               <input type="checkbox" checked={confirmLabels} onChange={(e) => setConfirmLabels(e.target.checked)} className="w-4 h-4 accent-blue-600" />
-              Confirmo que quero gerar/imprimir as etiquetas dos produtos bipados.
+              Marque para gerar etiquetas amarelas com preço. Desmarcado, gera folha de códigos de barras.
             </label>
             {scannedPriceProducts.length > 0 && (
               <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
