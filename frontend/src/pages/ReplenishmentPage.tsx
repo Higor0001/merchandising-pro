@@ -208,8 +208,14 @@ export const ReplenishmentPage: React.FC = () => {
 
     const rowsHtml = separationItems.map((item, index) => {
       const statusLabel = item.status === 'separated' ? 'Separado' : item.status === 'missing' ? 'Em falta' : 'Pendente';
+      const productImage = products.find((product) => product.id === item.product_id)?.image_url || '';
+      const safeImageUrl = /^https?:\\/\\//i.test(productImage) ? productImage.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : '';
+      const imageCell = safeImageUrl
+        ? `<td class="product-image"><img src="${safeImageUrl}" alt="Foto de ${item.product_name || 'produto'}" /></td>`
+        : '<td class="product-image"><span class="image-placeholder">Sem foto</span></td>';
       return `<tr>
         <td>${index + 1}</td>
+        ${imageCell}
         <td>${item.product_name || 'Produto sem nome'}</td>
         <td>${item.brand_name || '-'}</td>
         <td>${item.ean || '-'}</td>
@@ -232,6 +238,9 @@ export const ReplenishmentPage: React.FC = () => {
           table { width: 100%; border-collapse: collapse; }
           th, td { border: 1px solid #bbb; padding: 7px 6px; text-align: left; }
           th { background: #eee; }
+          td.product-image { width: 58px; text-align: center; vertical-align: middle; }
+          td.product-image img { width: 48px; height: 48px; object-fit: contain; display: block; margin: auto; }
+          .image-placeholder { color: #888; font-size: 9px; }
           td.check { width: 42px; }
           tr { break-inside: avoid; }
           @media print { body { print-color-adjust: exact; } }
@@ -247,7 +256,7 @@ export const ReplenishmentPage: React.FC = () => {
           <span>Pendentes: ${pendingCount}</span>
         </div>
         <table>
-          <thead><tr><th>#</th><th>Produto</th><th>Marca</th><th>EAN / Código de barras</th><th>Status</th><th>Conferido</th></tr></thead>
+          <thead><tr><th>#</th><th>Foto</th><th>Produto</th><th>Marca</th><th>EAN / Código de barras</th><th>Status</th><th>Conferido</th></tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
         <script>window.onload = () => { window.focus(); window.print(); };</script>
@@ -321,8 +330,17 @@ export const ReplenishmentPage: React.FC = () => {
             </div>
             <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${separationProgress}%` }} /></div>
             <div className="space-y-2">
-              {separationItems.map((item) => (
+              {separationItems.map((item) => {
+                const productImage = products.find((product) => product.id === item.product_id)?.image_url;
+                return (
                 <div key={item.product_id} className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 p-3">
+                  <div className="w-16 h-16 shrink-0 rounded-lg border border-slate-100 bg-slate-50 flex items-center justify-center overflow-hidden">
+                    {productImage ? (
+                      <img src={productImage} alt={item.product_name || 'Foto do produto'} loading="lazy" className="w-full h-full object-contain" />
+                    ) : (
+                      <PackagePlus className="w-6 h-6 text-slate-300" aria-label="Foto indisponível" />
+                    )}
+                  </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-slate-800">{item.product_name}</div>
                     <div className="text-xs text-slate-500">{item.brand_name || 'Sem marca'} {item.ean ? `• EAN ${item.ean}` : ''}</div>
@@ -337,7 +355,8 @@ export const ReplenishmentPage: React.FC = () => {
                     {item.status !== 'pending' && <button type="button" disabled={savingSeparation} onClick={() => updateSeparationStatus(item.product_id, 'pending')} className="px-2 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100" title="Voltar para pendente">Desfazer</button>}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
             <div className="text-xs text-slate-500">Conferência: {separatedCount + missingCount} de {separationItems.length} itens ({separationProgress}%). A lista fica salva na sua conta.</div>
           </>
