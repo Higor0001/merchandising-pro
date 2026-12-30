@@ -209,7 +209,7 @@ export const ReplenishmentPage: React.FC = () => {
     const rowsHtml = separationItems.map((item, index) => {
       const statusLabel = item.status === 'separated' ? 'Separado' : item.status === 'missing' ? 'Em falta' : 'Pendente';
       const productImage = products.find((product) => product.id === item.product_id)?.image_url || '';
-      const safeImageUrl = /^https?:\\/\\//i.test(productImage) ? productImage.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : '';
+      const safeImageUrl = /^https?:\/\//i.test(productImage) ? productImage.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : '';
       const imageCell = safeImageUrl
         ? `<td class="product-image"><img src="${safeImageUrl}" alt="Foto de ${item.product_name || 'produto'}" /></td>`
         : '<td class="product-image"><span class="image-placeholder">Sem foto</span></td>';
