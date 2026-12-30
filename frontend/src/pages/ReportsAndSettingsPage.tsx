@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, FileSpreadsheet, Users, Shield, Package, Tags, RefreshCw } from 'lucide-react';
+import { FileText, FileSpreadsheet, Users, Shield, Package, Tags, RefreshCw, Barcode } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { exportToExcel, exportToPDF } from '../services/exportUtils';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../services/productCatalogCache';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 
 const REPORT_TYPES = [
   { id: 'lojas', title: 'Relatório Individual por Loja' },
@@ -44,6 +45,7 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
   const [resetPassValue, setResetPassValue] = useState('');
   const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
 
+  const [productEanScannerOpen, setProductEanScannerOpen] = useState(false);
   const [catalogActionLoading, setCatalogActionLoading] = useState(false);
   const [catalogActionError, setCatalogActionError] = useState('');
 
@@ -315,7 +317,12 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
             className="grid grid-cols-2 gap-2"
           >
             <input required placeholder="SKU" value={newProd.sku} onChange={(e) => setNewProd({ ...newProd, sku: e.target.value })} className="px-3 py-2 border rounded-xl text-xs" />
-            <input required placeholder="EAN / Cód. Barras" value={newProd.ean} onChange={(e) => setNewProd({ ...newProd, ean: e.target.value })} className="px-3 py-2 border rounded-xl text-xs" />
+            <div className="flex gap-1.5">
+              <input required placeholder="EAN / Cód. Barras" inputMode="numeric" value={newProd.ean} onChange={(e) => setNewProd({ ...newProd, ean: e.target.value.replace(/\D/g, '') })} className="min-w-0 flex-1 px-3 py-2 border rounded-xl text-xs" />
+              <button type="button" onClick={() => setProductEanScannerOpen(true)} className="px-3 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800" title="Ler EAN pela câmera" aria-label="Ler EAN pela câmera">
+                <Barcode className="w-4 h-4" />
+              </button>
+            </div>
             <input required placeholder="Nome do Produto" value={newProd.name} onChange={(e) => setNewProd({ ...newProd, name: e.target.value })} className="col-span-2 px-3 py-2 border rounded-xl text-xs" />
             <input placeholder="Gramatura (ex: 140 g, 350 ml, 1,5 L)" value={newProd.weight} onChange={(e) => setNewProd({ ...newProd, weight: e.target.value })} className="px-3 py-2 border rounded-xl text-xs" />
             <select value={newProd.brand_id} onChange={(e) => setNewProd({ ...newProd, brand_id: e.target.value })} className="px-3 py-2 border rounded-xl text-xs bg-white">
@@ -518,6 +525,16 @@ export const ReportsAndSettingsPage: React.FC<{ mode: 'relatorios' | 'configurac
           </div>
         </div>
       )}
+       <BarcodeScannerModal
+        open={productEanScannerOpen}
+        onClose={() => setProductEanScannerOpen(false)}
+        onDetected={(ean) => {
+          setNewProd((prev) => ({ ...prev, ean }));
+          toast('ok', `EAN lido: ${ean}`);
+          return { ok: true, label: 'EAN preenchido no cadastro' };
+        }}
+        title="Ler EAN para Cadastrar Produto"
+      />
     </div>
   );
 };
